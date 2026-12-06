@@ -135,10 +135,10 @@ func (p *ProgressStore) Recent(ctx context.Context, uids []string, since time.Ti
 // AdoptFrom takes over the place profile fromUID has in a title (Of's, from
 // its own records): to gets a record of its own, as of now, with the
 // position, the episode, the source, voice and quality and the title's
-// snapshot, saved as a save of to's (so the library's progress, where the title
-// is in the library, gets the position, as a place: the time is not played).
-// The other profile's record is not touched. ErrNoPlace: nothing there to
-// continue from.
+// snapshot. Nothing reaches the library's progress (the contract: a place got
+// from the Family or asked for with family.adopt is never mirrored); to's first
+// own save of the title does. The other profile's record is not touched.
+// ErrNoPlace: nothing there to continue from.
 func (p *ProgressStore) AdoptFrom(ctx context.Context, to User, fromUID, kind string, tmdbID int) error {
 	if to.UID == "" {
 		return ErrNoProfile
@@ -165,7 +165,7 @@ func (p *ProgressStore) AdoptFrom(ctx context.Context, to User, fromUID, kind st
 		return ErrNoPlace
 	}
 	pe.UID, pe.At, pe.UpdatedAt = "", time.Time{}, time.Time{}
-	return p.save(ctx, to, pe, mirrorPlace)
+	return p.save(ctx, to, pe, mirrorNone)
 }
 
 // AdoptPlace takes over a place sent from elsewhere (a TV's «Продолжить на

@@ -416,21 +416,21 @@ func TestNonFamilyWriterNoRepeatCall(t *testing.T) {
 	}
 }
 
-// Taking a place over (family.adopt) keeps its mirror modes: AdoptFrom puts
-// the place in the library (as not played), AdoptPlace not at all; under
-// the Family both are carried to the members, who are not mirrored.
+// Taking a place over (family.adopt) never reaches the library's progress,
+// from a profile (AdoptFrom) or from a TV (AdoptPlace); under the Family both
+// are carried to the members, who are not mirrored.
 func TestAdoptModesUnderFamily(t *testing.T) {
 	e := newFanEnv(t)
 	ctx := context.Background()
-	item := e.core.AddMovie(7)
+	e.core.AddMovie(7)
 	e.saveAs(t, clara, Entry{Kind: "movie", TMDBID: 7, PositionMs: 40_000, DurationMs: 100_000, Source: "alpha"})
 	saves := len(e.core.Saves)
 	e.tick()
 	if err := e.ps.AdoptFrom(ctx, family, clara.UID, "movie", 7); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.core.Saves) != saves+1 || e.core.Saves[saves].UserID != family.ID || e.core.Saves[saves].ItemID != item || e.core.Saves[saves].Played {
-		t.Fatalf("AdoptFrom mirror %+v", e.core.Saves[saves:])
+	if len(e.core.Saves) != saves {
+		t.Fatalf("AdoptFrom mirrored %+v", e.core.Saves[saves:])
 	}
 	if r, ok := e.row(t, anna, "movie", 7, 0, 0); !ok || r.PositionMs != 40_000 || r.ViaFamilyUID != family.UID {
 		t.Fatalf("anna %+v %v", r, ok)
@@ -439,8 +439,8 @@ func TestAdoptModesUnderFamily(t *testing.T) {
 	if err := e.ps.AdoptPlace(ctx, family, "movie", 7, 0, 0, 61_000, RefContext{Kind: "movie", TMDBID: 7, Source: "alpha"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.core.Saves) != saves+1 {
-		t.Fatalf("AdoptPlace mirrored %+v", e.core.Saves[saves+1:])
+	if len(e.core.Saves) != saves {
+		t.Fatalf("AdoptPlace mirrored %+v", e.core.Saves[saves:])
 	}
 	if r, _ := e.row(t, anna, "movie", 7, 0, 0); r.PositionMs != 61_000 || r.ViaFamilyUID != family.UID {
 		t.Fatalf("anna %+v", r)

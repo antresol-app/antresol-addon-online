@@ -237,10 +237,11 @@ func TestAdoptFromNeedsAPlace(t *testing.T) {
 	}
 }
 
-// A place in a title the library has reaches the adopter's library progress
-// too, as a position only: the time is not played (Played false), so the
-// «Статистика» is not inflated.
-func TestAdoptFromMirrorsLibrary(t *testing.T) {
+// A place taken over does not reach the library's progress: the contract
+// (v0.8.44) has the addon never mirror into PUT /progress a place it got from
+// elsewhere, a family.adopt it was asked for included. The adopter's first own
+// save mirrors the place anyway.
+func TestAdoptFromDoesNotMirror(t *testing.T) {
 	e := newFamilyEnv(t)
 	ctx := context.Background()
 	item := e.core.AddEpisode(1396, 1, 2)
@@ -250,15 +251,16 @@ func TestAdoptFromMirrorsLibrary(t *testing.T) {
 	if err := e.ps.AdoptFrom(ctx, boris, anna.UID, "series", 1396); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.core.Saves) != 1 {
-		t.Fatalf("saves %+v", e.core.Saves)
+	if len(e.core.Saves) != 0 {
+		t.Fatalf("mirrored %+v", e.core.Saves)
 	}
-	s := e.core.Saves[0]
-	if s.UserID != boris.ID || s.ItemID != item || s.PositionMs != 43_000 || s.DurationMs != 3_000_000 || s.Played {
-		t.Fatalf("mirror %+v", s)
+	if p, ok := e.core.Get(boris.ID, item); ok {
+		t.Fatalf("library %+v", p)
 	}
-	if p, ok := e.core.Get(boris.ID, item); !ok || p.PositionMs != 43_000 {
-		t.Fatalf("library %+v %v", p, ok)
+	// the adoption is Boris's own record all the same
+	got, _, err := e.ps.Get(ctx, boris, "series", 1396)
+	if err != nil || len(got) != 1 || got[0].PositionMs != 43_000 {
+		t.Fatalf("record %+v %v", got, err)
 	}
 }
 

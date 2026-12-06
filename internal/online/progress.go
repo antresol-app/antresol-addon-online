@@ -259,7 +259,6 @@ type mirrorMode int
 
 const (
 	mirrorPlayed mirrorMode = iota // the position, and its time counts as played
-	mirrorPlace                    // the position only: a place taken over was not watched
 	mirrorNone                     // not at all
 )
 
