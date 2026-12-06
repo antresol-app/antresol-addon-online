@@ -1,0 +1,51 @@
+# Every push to main and every pull request: vet, the Go tests, the web part's
+# tests and the release's archives, all on the core the manifest's minCore
+# names. Nothing is published.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # the archives' file times (make's touch -t) are local time
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: manifest
+        run: |
+          min=$(sed -n 's/^ *"minCore": *"\([^"]*\)".*/\1/p' antresol-addon.json | head -n 1)
+          test -n "$min"
+          echo "minCore=$min" >>"$GITHUB_OUTPUT"
+      # The core the addon is built on, the manifest's minCore: its web/addon-sdk
+      # (the SDK), the files tools/corecopy.sh checks and what the web tests run
+      # on (web/vitest.config.ts). It lives outside the
+      # addon's tree ($RUNNER_TEMP): the tests that walk the tree (internal/strings,
+      # the guards) would read its files as the addon's.
+      - id: core
+        env:
+          MIN_CORE: ${{ steps.manifest.outputs.minCore }}
+        run: |
+          git clone --quiet --depth 1 --branch "v$MIN_CORE" https://github.com/antresol-app/antresol.git "$RUNNER_TEMP/antresol-core"
+          echo "ANTRESOL_CORE=$RUNNER_TEMP/antresol-core" >>"$GITHUB_ENV"
+          echo "node=$(tr -d '[:space:]' <"$RUNNER_TEMP/antresol-core/.nvmrc")" >>"$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.core.outputs.node }}
+      - run: npm --prefix "$ANTRESOL_CORE/web" ci --ignore-scripts
+      - run: make test
+      - run: make test-web
+      - run: make build

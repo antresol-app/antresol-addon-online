@@ -1,0 +1,12 @@
+## Family and TV
+
+- Under a Family profile, what the Family watches reaches its members, and a member's own marks come from the member's own watching only. When a Family is deleted, the rows it carried become its members' own.
+- The online player's «Continue on TV» button sends the title being played to a TV. It appears once the server gives the play reference.
+- Under a Family, the source picker names the Family's place («Continue from 1:05 · Family») and offers the profile's own mark («Back to my mark · S1 E2 0:43»), which restores the mark and plays from it. When there is no mark, the picker says so and drops the button.
+- New hooks `family.of`, `family.recent` and `family.adopt`: where the profiles the server names stopped in a title, their recent titles (a title whose newest row reached the library is left to the library), and a profile taking a place over from another profile or from a TV. They read a profile's own records only; another profile's restore never reaches the owner's mark.
+- A series remembers its voice-over; when the source no longer lists it, the quick run asks to pick instead of choosing another one.
+- Requires core 0.8.44 or newer.
+
+## Release
+
+- The release assets are built by GitHub Actions from the tag, as for the torrents addon: the build and the tests (Go and web) run on the core the manifest's `minCore` names.

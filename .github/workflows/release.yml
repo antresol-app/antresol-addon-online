@@ -1,0 +1,96 @@
+# A tag v<version> (the version in antresol-addon.json) builds the release:
+# one archive per platform, the web part and antresol-addon.json, attached to
+# the tag's GitHub release with the text of NOTES.md. The core installs the
+# latest release by the repository's URL; a server's image packs its
+# antresol-addon.json, online-linux-amd64.tar.gz and online-web.tar.gz. The
+# build is made on the oldest core the addon runs on, the manifest's minCore.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+# only the publish job may write
+permissions:
+  contents: read
+
+jobs:
+  # runs the code of other projects (the core, npm packages): it can only read
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # the archives' file times (make's touch -t) are local time: the same bytes everywhere
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: manifest
+        run: |
+          min=$(sed -n 's/^ *"minCore": *"\([^"]*\)".*/\1/p' antresol-addon.json | head -n 1)
+          test -n "$min"
+          echo "minCore=$min" >>"$GITHUB_OUTPUT"
+      # the tag is the manifest's version
+      - name: Check that the tag is the manifest's version
+        run: |
+          ver=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' antresol-addon.json | head -n 1)
+          test "$GITHUB_REF_NAME" = "v$ver" || {
+            echo "tag $GITHUB_REF_NAME is not v$ver (antresol-addon.json)" >&2
+            exit 1
+          }
+      # The core the addon is built on, the manifest's minCore: its web/addon-sdk
+      # (the SDK), the files tools/corecopy.sh checks and what the web tests run
+      # on (web/vitest.config.ts). It lives outside the
+      # addon's tree ($RUNNER_TEMP): the tests that walk the tree (internal/strings,
+      # the guards) would read its files as the addon's.
+      - id: core
+        env:
+          MIN_CORE: ${{ steps.manifest.outputs.minCore }}
+        run: |
+          git clone --quiet --depth 1 --branch "v$MIN_CORE" https://github.com/antresol-app/antresol.git "$RUNNER_TEMP/antresol-core"
+          echo "ANTRESOL_CORE=$RUNNER_TEMP/antresol-core" >>"$GITHUB_ENV"
+          echo "node=$(tr -d '[:space:]' <"$RUNNER_TEMP/antresol-core/.nvmrc")" >>"$GITHUB_OUTPUT"
+      - run: test -s NOTES.md
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.core.outputs.node }}
+      - run: npm --prefix "$ANTRESOL_CORE/web" ci --ignore-scripts
+      - run: make test
+      - run: make test-web
+      - run: make build TAG="$GITHUB_REF_NAME"
+      # the three files a server's image packs (deploy/addon-release.sh in antresol-ops)
+      - name: Check the release files
+        run: |
+          for f in antresol-addon.json online-linux-amd64.tar.gz online-web.tar.gz; do
+            test -s "dist/$f" || { echo "dist/$f is missing" >&2; exit 1; }
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist
+            NOTES.md
+          if-no-files-found: error
+          retention-days: 5
+
+  # holds the write token and runs nothing but gh on what build made
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file NOTES.md
+        env:
+          GH_TOKEN: ${{ github.token }}
