@@ -13,6 +13,7 @@ import {
   onlineSources,
   onlineStatus,
   onlineStop,
+  restoreOwn,
   saveOnlineProgress,
   saveOnlineSettings,
 } from '../api'
@@ -109,5 +110,28 @@ describe('the addon’s calls', () => {
       ['PUT', `${X}admin/settings`],
     ])
     expect(JSON.parse(String(seen[3]!.init.body))).toEqual({ enabled: true })
+  })
+
+  it('the progress answer carries the own mark and the Family; the play answer its play ref for a TV', async () => {
+    const mark = { season: 1, episode: 2, positionMs: 43_000, durationMs: 600_000, played: false, updatedAt: '2026-12-06T09:00:00Z' }
+    serve((u) =>
+      u.includes('/progress') ? json({ entries: [], last: null, own: mark, viaFamily: 'Семья' }) : json({ mode: 'stream', url: `${X}media/s1/index.m3u8`, session: 's1', sendRef: 'ref-1' }),
+    )
+    expect(await onlineProgress('series', 7)).toMatchObject({ own: mark, viaFamily: 'Семья' })
+    expect((await onlinePlay({ ref: 'f1', caps: { video: [], audio: [], containers: [], maxHeight: 1080 } as never })).sendRef).toBe('ref-1')
+  })
+
+  it('«Вернуться к своей отметке» posts the title to progress/own and answers the place it went back to', async () => {
+    const place = { kind: 'series', tmdbId: 7, season: 1, episode: 2, positionMs: 43_000, durationMs: 600_000, finished: false, source: 'a', voice: '', quality: '', updatedAt: '' }
+    const seen = serve(() => json(place))
+    expect(await restoreOwn('series', 7)).toEqual(place)
+    expect(seen).toHaveLength(1)
+    expect([seen[0]!.init.method, seen[0]!.url]).toEqual(['POST', `${X}progress/own`])
+    expect(JSON.parse(String(seen[0]!.init.body))).toEqual({ kind: 'series', tmdbId: 7 })
+  })
+
+  it('no own mark is a 409 with the server’s words, not a gone way', async () => {
+    serve(() => json({ error: 'Своего места здесь нет' }, 409))
+    await expect(restoreOwn('movie', 7)).rejects.toMatchObject({ status: 409, message: 'Своего места здесь нет' })
   })
 })

@@ -5,14 +5,19 @@
 // not a list. «Смотреть» opens the online player
 // (/addons/online/play/:kind/:tmdbId) with what it needs to play, resume and
 // go on to the next episode.
-import { ApiError, langBadge, languageName, ui, useUser } from '@antresol/addon-sdk'
+//
+// Under a Family the place may be the Family's: «Продолжить с 1:05 · Семья»
+// plays it, and «Вернуться к своей отметке С1 Э2 0:43» (the profile's own
+// mark, which the Family's watching wrote over) restores that mark and plays
+// from it.
+import { ApiError, clock, langBadge, languageName, ui, useUser } from '@antresol/addon-sdk'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { onlineBrowse, onlineProgress, onlineSources } from './api'
+import { onlineBrowse, onlineProgress, onlineSources, restoreOwn } from './api'
 import { hasPending } from './pendingProgress'
 import styles from './OnlineSheet.module.css'
 import { tr, useT } from './i18n'
-import type { OnlineChoice, OnlineEntry, OnlineEpisode, OnlineFile, OnlineLevel, OnlineProgress, OnlineSource } from './types'
+import type { OnlineChoice, OnlineEntry, OnlineEpisode, OnlineFile, OnlineLevel, OnlineOwn, OnlineProgress, OnlineSource } from './types'
 
 const { Badges, Button, Chips, Sheet, Spinner } = ui
 
@@ -131,6 +136,13 @@ export const fileVoice = (f: OnlineFile) => f.voice || f.name
 const resumeAt = (entries: OnlineEntry[], season: number, episode: number) => {
   const e = entryOf(entries, season, episode)
   return e && !e.finished ? e.positionMs / 1000 : 0
+}
+
+/** Where the profile's own mark is: «С1 Э2 0:43», «0:43» for a film, «С1 Э2 просмотрено» when it was watched to the end. */
+export function ownPlace(own: OnlineOwn): string {
+  const code = own.episode ? tr('online.episodeCode', { season: own.season, episode: own.episode }) : ''
+  const where = own.played ? tr('online.ownWatched') : clock(own.positionMs / 1000)
+  return [code, where].filter(Boolean).join(' ')
 }
 
 /** Saved progress of one episode (a movie: 0, 0). */
@@ -264,6 +276,16 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
   const [episodeNo, setEpisodeNo] = useState(0)
   const [quality, setQuality] = useState('')
   const [offers, setOffers] = useState<Record<string, SourceOffer | null>>({})
+  // «Вернуться к своей отметке»: on its way, and what it said when it failed
+  const [ownBusy, setOwnBusy] = useState(false)
+  const [ownProblem, setOwnProblem] = useState('')
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const browseAc = useRef<AbortController | null>(null)
   const seasonsRef = useRef<OnlineLevel | undefined>(undefined)
   const last = progress?.last ?? null
@@ -439,6 +461,41 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
     }
     return progress && !hasPending(user?.id ?? 0) ? resumeAt(entries, s, e) : undefined
   }
+  // The place «Смотреть» starts from: the saved position of the chosen file or
+  // episode, and the Family it is of (over the player it starts where the video
+  // is, so it names no saved place).
+  const placeNow = lv?.level === 'episodes' ? { s: season, e: episodeNo } : { s: 0, e: 0 }
+  const placeEntry = entryOf(entries, placeNow.s, placeNow.e)
+  const familyPlace = !replace && placeEntry && !placeEntry.finished && placeEntry.positionMs > 0 && placeEntry.viaFamily ? placeEntry : null
+  const own = progress?.own ?? null
+
+  /** «Вернуться к своей отметке»: the mark is restored, then played from its place; one that was watched to the end only moves the picker on. */
+  const backToOwn = async () => {
+    if (ownBusy) return
+    setOwnBusy(true)
+    setOwnProblem('')
+    try {
+      const place = await restoreOwn(kind, tmdbId)
+      if (!alive.current) return
+      if (place.finished) {
+        // nothing to play from: read the places again, the picker offers what follows it
+        setAttempt((n) => n + 1)
+        return
+      }
+      // the player looks the remembered choices up again, as for a «Продолжить просмотр» card
+      const at = new URLSearchParams({ s: String(place.season), e: String(place.episode), t: String(Math.floor(place.positionMs / 1000)) })
+      onClose()
+      navigate(`${playPath(kind, tmdbId)}?${at}`, { state: { title, poster }, replace })
+    } catch (e) {
+      if (!alive.current) return
+      // 409: there is no mark to go back to any more
+      if (e instanceof ApiError && e.status === 409) setProgress((p) => (p ? { ...p, own: null } : p))
+      setOwnProblem(e instanceof ApiError ? e.message : t('common.genericError'))
+    } finally {
+      if (alive.current) setOwnBusy(false)
+    }
+  }
+
   const watch = () => {
     if (!item || item.unsupported || !src) return
     const state: OnlinePlayState = {
@@ -503,6 +560,16 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
   } else {
     body = (
       <div className={styles.steps}>
+        {own && (
+          <Button variant="secondary" loading={ownBusy} onClick={() => void backToOwn()}>
+            {t('online.backToOwn', { place: ownPlace(own) })}
+          </Button>
+        )}
+        {ownProblem && (
+          <p className={styles.problem} role="alert">
+            {ownProblem}
+          </p>
+        )}
         {browse.status === 'error' ? (
           <>
             <p className={styles.problem} role="alert">
@@ -612,7 +679,12 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
       dismissOnOutside
       onCancel={onClose}
       actions={[
-        { label: t('common.watch'), kind: 'primary', disabled: !canWatch || browse.status !== 'ready', run: watch },
+        {
+          label: familyPlace ? t('online.resumeFamily', { time: clock(familyPlace.positionMs / 1000), family: familyPlace.viaFamily! }) : t('common.watch'),
+          kind: 'primary',
+          disabled: !canWatch || browse.status !== 'ready',
+          run: watch,
+        },
       ]}
     >
       {body}

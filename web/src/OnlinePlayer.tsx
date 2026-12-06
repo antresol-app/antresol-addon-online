@@ -8,10 +8,15 @@
 // Progress goes to x/progress every 10 s, on pause and on close, with the
 // episode the source lists next. A save the server cannot take now (503,
 // offline) is kept on this device and sent again later.
-import { core, ui, useUser, yieldSession, type MediaFile, type PlayRequest, type StreamPlayback, type UpNext } from '@antresol/addon-sdk'
+//
+// «Продолжить на TV» is the player's own button (its `sendTo`): the play
+// answer gives the play ref of what plays (`sendRef`), and the offer carries
+// it with the title, so the TV's profile opens the same stream. Until the
+// server gave one there is nothing to send and no button.
+import { core, ui, useUser, yieldSession, type MediaFile, type PlayerProps, type PlayRequest, type StreamPlayback, type UpNext } from '@antresol/addon-sdk'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { onlinePlay, onlineProgress, onlineSource, onlineSources, onlineStop } from './api'
+import { ID, onlinePlay, onlineProgress, onlineSource, onlineSources, onlineStop } from './api'
 import { descend, episodeSubtitle, fileVoice, OnlineSheet, playPath, type Descended, type OnlinePlayState } from './OnlineSheet'
 import sheet from './OnlineSheet.module.css'
 import styles from './OnlinePlayer.module.css'
@@ -22,6 +27,8 @@ import type { OnlineSource } from './types'
 import { WATCH_WAY } from './ways'
 
 const { Button, Player, Spinner } = ui
+
+type SendTo = NonNullable<PlayerProps['sendTo']>
 
 type Kind = 'movie' | 'series'
 
@@ -157,6 +164,8 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
   const [picking, setPicking] = useState(false)
   const [title, setTitle] = useState(state.title)
   const quality = useRef(state.quality)
+  // the play ref of what plays now (each play answer brings its own: another quality is another ref)
+  const [sendRef, setSendRef] = useState<string | undefined>()
 
   // The resume point of this file or episode (unless the card gave it).
   useEffect(() => {
@@ -242,8 +251,30 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
         caps: body.caps,
         replaceSession: body.replaceSession,
         refresh: body.refresh,
+      }).then((answer) => {
+        setSendRef(answer.sendRef || undefined)
+        return answer
       }),
     [state.ref],
+  )
+  // «Продолжить на TV»: this episode or film, from where it is now; a film is sent without season and episode
+  const sendTo = useMemo<SendTo | undefined>(
+    () =>
+      sendRef
+        ? {
+            online: {
+              addon: ID,
+              way: WATCH_WAY,
+              kind,
+              tmdbId,
+              ...(kind === 'series' ? { season: state.season, episode: state.episode } : {}),
+              ref: sendRef,
+              title: title || undefined,
+              poster: state.poster,
+            },
+          }
+        : undefined,
+    [sendRef, kind, tmdbId, state.season, state.episode, state.poster, title],
   )
   // One part, named after the title (usePlayback loads once per mount).
   const parts = useMemo<MediaFile[]>(() => [{ id: 0, name: title, size: 0, audio: [], subs: [] }], [title])
@@ -291,6 +322,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
         onClose={close}
         start={start}
         stream={stream}
+        sendTo={sendTo}
         suspendKeys={picking}
         overlayOpen={picking}
         topActions={

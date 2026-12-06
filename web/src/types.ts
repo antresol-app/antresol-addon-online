@@ -1,7 +1,7 @@
 // The online server API's shapes (the addon's x/… routes): the sources of a
 // title, a source's levels, the play request, the watch progress, the admin's
 // status and setting.
-import type { PlayRequest } from '@antresol/addon-sdk'
+import type { PlayRequest, PlayResponse } from '@antresol/addon-sdk'
 
 /** What the browser can decode: the caps of the SDK's play request. */
 type ClientCaps = PlayRequest['caps']
@@ -89,6 +89,16 @@ export interface OnlinePlayRequest {
   refresh?: boolean
 }
 
+/** The play answer of POST x/play: the player's, and what a TV needs to take the title over. */
+export interface OnlinePlayResponse extends PlayResponse {
+  /**
+   * The play ref of what plays (file, quality): the offer «Продолжить на TV»
+   * carries it, and the TV's profile opens the same stream through it. An
+   * older server gives none: nothing can be sent.
+   */
+  sendRef?: string
+}
+
 /** An online watch position (GET x/progress). */
 export interface OnlineEntry {
   kind: 'movie' | 'series'
@@ -102,6 +112,8 @@ export interface OnlineEntry {
   voice: string
   quality: string
   updatedAt: string
+  /** The name of the Family whose watching wrote this place (absent: the profile's own). */
+  viaFamily?: string
 }
 
 export interface OnlineLast {
@@ -112,9 +124,24 @@ export interface OnlineLast {
   episode: number
 }
 
+/** A profile's own place in a title (a movie: season 0, episode 0) that a Family's watching wrote over. */
+export interface OnlineOwn {
+  season: number
+  episode: number
+  positionMs: number
+  durationMs: number
+  /** Watched to the end. */
+  played: boolean
+  updatedAt: string
+}
+
 export interface OnlineProgress {
   entries: OnlineEntry[]
   last: OnlineLast | null
+  /** The own place to go back to (null or absent: none). */
+  own?: OnlineOwn | null
+  /** The Family whose watching wrote the newest place (null or absent: the profile's own). */
+  viaFamily?: string | null
 }
 
 /** GET x/admin/status (admin). */

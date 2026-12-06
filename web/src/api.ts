@@ -3,9 +3,8 @@
 // the stream's session, the watch progress, whether the way is offered, and
 // the admin's status and setting. The shapes are types.ts's.
 import { addonApi, ApiError, locale } from '@antresol/addon-sdk'
-import type { PlayResponse } from '@antresol/addon-sdk'
 import { tr } from './i18n'
-import type { LampacCheck, LampacSave, LampacSettings, LampacSourceRow, OnlineLevel, OnlinePlayRequest, OnlineProgress, OnlineProgressSave, OnlineSettings, OnlineSource, OnlineStatus } from './types'
+import type { LampacCheck, LampacSave, LampacSettings, LampacSourceRow, OnlineEntry, OnlineLevel, OnlinePlayRequest, OnlinePlayResponse, OnlineProgress, OnlineProgressSave, OnlineSettings, OnlineSource, OnlineStatus } from './types'
 
 export const ID = 'online'
 const api = addonApi(ID)
@@ -51,13 +50,26 @@ export const onlineSource = (kind: 'movie' | 'series', tmdbId: number, source: s
   api.get<{ source: OnlineSource }>(`source${qs({ kind, tmdbId, source })}`, signal).then((r) => r.source)
 /** One level of a source: voices, seasons, episodes, files or titles to pick from. */
 export const onlineBrowse = (ref: string, signal?: AbortSignal) => api.get<OnlineLevel>(`browse${qs({ ref })}`, signal)
-/** Resolves a file ref and opens a proxy session; the answer is the player's play answer (mode 'stream'). */
-export const onlinePlay = (body: OnlinePlayRequest) => api.post<PlayResponse>('play', body)
+/**
+ * Resolves a file ref and opens a proxy session; the answer is the player's play
+ * answer (mode 'stream') and the play ref a TV takes the title over by (`sendRef`).
+ */
+export const onlinePlay = (body: OnlinePlayRequest) => api.post<OnlinePlayResponse>('play', body)
 /** Closes the stream's proxy session (`keepalive`: the page is leaving). */
 export const onlineStop = (session: string, keepalive = false): Promise<void> =>
   keepalive ? leaving('DELETE', `media/${encodeURIComponent(session)}`, {}) : api.del<void>(`media/${encodeURIComponent(session)}`)
 export const onlineProgress = (kind: 'movie' | 'series', tmdbId: number, signal?: AbortSignal) =>
   api.get<OnlineProgress>(`progress${qs({ kind, tmdbId })}`, signal)
+/**
+ * «Вернуться к своей отметке»: what a Family wrote over the profile's own place
+ * in this title goes back to it (the place it went back to). A 409 «Своего места
+ * здесь нет» says there is nothing to go back to (not that the title is gone).
+ * This is the addon's own rows only: a title that is in the library as well has
+ * its own restore in the core (POST /api/progress/{itemId}/own), which the SDK
+ * does not give an addon's web part; the first position the player saves after
+ * it writes the profile's own place into the library too.
+ */
+export const restoreOwn = (kind: 'movie' | 'series', tmdbId: number) => api.post<OnlineEntry>('progress/own', { kind, tmdbId })
 export const saveOnlineProgress = (p: OnlineProgressSave, keepalive = false): Promise<void> =>
   keepalive ? leaving('PUT', 'progress', p) : api.put<void>('progress', p)
 /** Whether the way is offered: «Смотреть онлайн» is on and the sources are configured. */
