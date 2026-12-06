@@ -3,7 +3,8 @@
 // by content: online_progress is keyed by the profile's uid, with no users
 // table and no foreign key, and 0029's backfill from the library's items
 // is cut (in_library comes from the import). 0004 is the addon's own state
-// (settings, import_state). The one-time import from vault.db is import.go.
+// (settings, import_state), 0005 the Family's carried places (via_family
+// and the profile's own marks). The one-time import from vault.db is import.go.
 package store
 
 import (

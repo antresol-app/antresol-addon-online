@@ -399,7 +399,7 @@ func TestMigrations_0003WithoutCoreTables(t *testing.T) {
 		vs = append(vs, v)
 	}
 	rows.Close()
-	if want := []int{1, 2, 3, 4}; !slices.Equal(vs, want) {
+	if want := []int{1, 2, 3, 4, 5}; !slices.Equal(vs, want) {
 		t.Fatalf("versions %v, want %v", vs, want)
 	}
 	// reopening applies nothing twice
@@ -434,6 +434,95 @@ func TestMigrations_NoUsersTableNoFK(t *testing.T) {
 		if n := count(t, d.DB, `SELECT count(*) FROM pragma_foreign_key_list(?)`, tbl); n != 0 {
 			t.Fatalf("%s has %d foreign keys", tbl, n)
 		}
+	}
+}
+
+// pkOf is the primary key columns of a table, in key order.
+func pkOf(t *testing.T, d *sql.DB, table string) []string {
+	t.Helper()
+	rows, err := d.Query(`SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk`, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var pk []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		pk = append(pk, n)
+	}
+	return pk
+}
+
+// TestMigrations_0005OwnMarks: online_progress gets via_family (the uid of
+// the Family that wrote the row; '' for an own row), and the two tables of
+// a profile's own marks exist with their keys and no foreign key.
+func TestMigrations_0005OwnMarks(t *testing.T) {
+	d := openDB(t)
+	var typ, dflt string
+	var notnull int
+	if err := d.QueryRow(`SELECT type, "notnull", dflt_value FROM pragma_table_info('online_progress') WHERE name='via_family'`).Scan(&typ, &notnull, &dflt); err != nil {
+		t.Fatalf("no via_family column: %v", err)
+	}
+	if typ != "TEXT" || notnull != 1 || dflt != "''" {
+		t.Fatalf("via_family is %s notnull=%d default %s", typ, notnull, dflt)
+	}
+	// a row written without the column reads back '' (an own row)
+	if _, err := d.Exec(`INSERT INTO online_progress(user_uid, kind, tmdb_id, updated_at) VALUES('anna','movie',1,'2026-12-06T10:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	var via string
+	if err := d.QueryRow(`SELECT via_family FROM online_progress WHERE user_uid='anna'`).Scan(&via); err != nil || via != "" {
+		t.Fatalf("via_family of a plain row %q %v", via, err)
+	}
+
+	cols := func(table string) []string {
+		rows, err := d.Query(`SELECT name FROM pragma_table_info(?) ORDER BY cid`, table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var n string
+			rows.Scan(&n)
+			out = append(out, n)
+		}
+		return out
+	}
+	if want := []string{"user_uid", "kind", "tmdb_id", "season", "episode", "position_ms", "duration_ms", "finished", "source", "voice", "quality", "updated_at"}; !slices.Equal(cols("online_progress_own"), want) {
+		t.Fatalf("online_progress_own columns %v", cols("online_progress_own"))
+	}
+	if want := []string{"user_uid", "kind", "tmdb_id", "season", "episode"}; !slices.Equal(pkOf(t, d.DB, "online_progress_own"), want) {
+		t.Fatalf("online_progress_own key %v", pkOf(t, d.DB, "online_progress_own"))
+	}
+	if want := []string{"user_uid", "kind", "tmdb_id", "season", "episode", "updated_at"}; !slices.Equal(cols("online_progress_own_last"), want) {
+		t.Fatalf("online_progress_own_last columns %v", cols("online_progress_own_last"))
+	}
+	if want := []string{"user_uid", "kind", "tmdb_id"}; !slices.Equal(pkOf(t, d.DB, "online_progress_own_last"), want) {
+		t.Fatalf("online_progress_own_last key %v", pkOf(t, d.DB, "online_progress_own_last"))
+	}
+	for _, tbl := range []string{"online_progress_own", "online_progress_own_last"} {
+		if n := count(t, d.DB, `SELECT count(*) FROM pragma_foreign_key_list(?)`, tbl); n != 0 {
+			t.Fatalf("%s has %d foreign keys", tbl, n)
+		}
+	}
+	// the own mark keeps one row per (profile, title, episode); the last one per (profile, title)
+	ins := `INSERT INTO online_progress_own(user_uid, kind, tmdb_id, season, episode, updated_at) VALUES('anna','series',7,1,2,'2026-12-06T10:00:00Z')`
+	if _, err := d.Exec(ins); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(ins); err == nil {
+		t.Fatal("a second own row of one episode was accepted")
+	}
+	last := `INSERT INTO online_progress_own_last(user_uid, kind, tmdb_id, season, episode, updated_at) VALUES('anna','series',7,1,2,'2026-12-06T10:00:00Z')`
+	if _, err := d.Exec(last); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(last); err == nil {
+		t.Fatal("a second last-own row of one title was accepted")
 	}
 }
 
