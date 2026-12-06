@@ -8,6 +8,9 @@
 #                (ANTRESOL_CORE) also tools/corecopy.sh --check
 #   make corecopy  internal/corecopy/ anew from the core checkout
 #                (tools/corecopy.list)
+#   make test-web  the web part's tests (also `make web-test`): they run on a
+#                core checkout (ANTRESOL_CORE, at the tag of minCore, with
+#                `npm ci` done in its web/), see web/vitest.config.ts
 # The program builds on addonkit (go.mod's require). The web part builds on
 # the SDK package @antresol/addon-sdk: ANTRESOL_ADDON_SDK=<its packed .tgz>,
 # else one packed from the core checkout's web/addon-sdk (its web/ must have
@@ -39,7 +42,7 @@ export COPYFILE_DISABLE := 1
 BSDTAR := $(findstring bsdtar,$(shell tar --version 2>/dev/null))
 TAR := tar --format=ustar $(if $(BSDTAR),--no-mac-metadata --no-xattrs --uid 0 --gid 0 --uname root --gname root -n,--owner=root:0 --group=root:0 --no-recursion)
 
-.PHONY: build local test corecopy web clean
+.PHONY: build local test corecopy web test-web web-test clean
 
 build: web
 	rm -rf dist build && mkdir -p dist
@@ -57,6 +60,12 @@ test:
 	go vet ./...
 	ANTRESOL_CORE=$(ANTRESOL_CORE) go test ./...
 	$(if $(ANTRESOL_CORE),sh tools/corecopy.sh --check $(ANTRESOL_CORE),@echo "no core checkout (ANTRESOL_CORE): tools/corecopy.sh --check skipped")
+
+# the web part's tests; web-test is the same under the other name
+test-web: web/node_modules
+	ANTRESOL_CORE=$(ANTRESOL_CORE) npm --prefix web test
+
+web-test: test-web
 
 # the core helpers this addon builds on, copied (tools/corecopy.sh)
 corecopy:

@@ -14,6 +14,6 @@
     "types": []
   },
   "include": ["src", "vite.config.ts"],
-  // the tests run on the core's web toolchain (web/vitest.online.config.ts), not here
+  // the tests run under vitest (vitest.config.ts: on a core checkout), not here
   "exclude": ["src/**/__tests__"]
 }
