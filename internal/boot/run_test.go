@@ -191,6 +191,49 @@ func TestBoot_DropsRowsOfDeletedProfiles(t *testing.T) {
 	}
 }
 
+// TestBoot_KeepsRowsOfSeparateHistories: a profile's separate history (a
+// managed account's own) is not a deleted profile: GET /users lists it only
+// under its profile's histories, and the start keeps its rows, marks,
+// pointers and tombstones, as the scan's drop does. A uid listed nowhere
+// still goes.
+func TestBoot_KeepsRowsOfSeparateHistories(t *testing.T) {
+	data := t.TempDir()
+	b, err := run(t, Config{DataDir: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, uid := range []string{"uid-hist", "uid-gone"} {
+		for _, q := range []string{
+			`INSERT INTO online_progress(user_uid,kind,tmdb_id,season,episode,position_ms,duration_ms,updated_at) VALUES(?1,'series',5,1,2,10,100,'2026-12-01T10:00:00.000Z')`,
+			`INSERT INTO online_progress_own(user_uid,kind,tmdb_id,season,episode,position_ms,duration_ms,updated_at) VALUES(?1,'series',5,1,2,10,100,'2026-12-01T10:00:00.000Z')`,
+			`INSERT INTO online_progress_own_last(user_uid,kind,tmdb_id,season,episode,updated_at) VALUES(?1,'series',5,1,2,'2026-12-01T10:00:00.000Z')`,
+			`INSERT INTO online_family_cleared(user_uid,kind,tmdb_id,season,episode,cleared_at) VALUES(?1,'series',5,1,2,'2026-12-01T10:00:00.000Z')`,
+		} {
+			if _, err := b.DB.Exec(q, uid); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	b.Close()
+	admin := online.User{ID: 1, UID: "uid-admin", Histories: []addonkit.History{{ID: 21, UID: "uid-hist", Name: "Anna's TV"}}}
+	b, err = run(t, Config{DataDir: data, Users: users{list: []online.User{admin}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tbl := range []string{"online_progress", "online_progress_own", "online_progress_own_last", "online_family_cleared"} {
+		var kept, gone int
+		if err := b.DB.QueryRow(`SELECT count(*) FROM ` + tbl + ` WHERE user_uid='uid-hist'`).Scan(&kept); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.DB.QueryRow(`SELECT count(*) FROM ` + tbl + ` WHERE user_uid='uid-gone'`).Scan(&gone); err != nil {
+			t.Fatal(err)
+		}
+		if kept != 1 || gone != 0 {
+			t.Errorf("%s: the history keeps %d rows (want 1), the deleted profile %d (want 0)", tbl, kept, gone)
+		}
+	}
+}
+
 // TestBoot_UsersHungDoesNotBlock: a /users call that never answers is
 // given up on, and the addon becomes ready.
 func TestBoot_UsersHungDoesNotBlock(t *testing.T) {

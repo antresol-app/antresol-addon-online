@@ -278,6 +278,9 @@ func dropDeletedProfiles(ctx context.Context, c Config, d *store.DB) {
 		c.log().Warn("online: profiles not read, deleted profiles' rows kept until the next scan", "err", err)
 		return
 	}
+	// a profile's separate histories (managed accounts) keep their rows too:
+	// GET /users lists them only under their profile
+	us = addonkit.HistoryProfiles(us)
 	uids := make([]string, 0, len(us))
 	for _, u := range us {
 		uids = append(uids, u.UID)
