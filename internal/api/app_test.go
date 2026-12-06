@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-online/internal/corecopy/metadata/tmdb"
+	"github.com/antresol-app/antresol-addon-online/internal/coretest"
 	"github.com/antresol-app/antresol-addon-online/internal/online"
 	"github.com/antresol-app/antresol/addonkit"
 )
@@ -240,6 +241,8 @@ func TestApp_NotOffered(t *testing.T) {
 		{"PUT", app + "/progress", `{"way":"watch","session":"x","kind":"movie","tmdbId":438631,"positionMs":1,"durationMs":10}`},
 		{"DELETE", app + "/play/x", ""},
 		{"GET", app + "/state", ""},
+		{"GET", app + "/own?kind=movie&tmdbId=438631", ""},
+		{"POST", app + "/own", `{"kind":"movie","tmdbId":438631}`},
 	}
 	f := newPlayFake(t)
 	e := newEnv(t, f.svc, func(d *Deps) { d.Search = &fakeSearch{} })
@@ -276,6 +279,8 @@ func TestApp_KidRefused(t *testing.T) {
 		{"PUT", app + "/progress", `{"way":"watch","session":"x","kind":"movie","tmdbId":438631,"positionMs":1,"durationMs":10}`},
 		{"DELETE", app + "/play/x", ""},
 		{"GET", app + "/state", ""},
+		{"GET", app + "/own?kind=movie&tmdbId=438631", ""},
+		{"POST", app + "/own", `{"kind":"movie","tmdbId":438631}`},
 	} {
 		for name, u := range map[string]*addonkit.User{"kid": kid, "no header": nil} {
 			w := e.do(rt[0], rt[1], rt[2], u)
@@ -1120,5 +1125,247 @@ func TestAppSessions(t *testing.T) {
 	s.drop("5", 1)
 	if _, ok := s.get("5", 1); ok {
 		t.Fatal("not dropped")
+	}
+}
+
+// --- the own mark and another profile's ref ---
+
+// family is the shared profile of the own-mark tests; mama and teen are its
+// members.
+var family = &addonkit.User{ID: 20, UID: "uid-family", Name: "Семья", Lang: "ru"}
+
+// familyOpts makes core's profile family a Family of mama and teen, and the
+// store's clock move a second at each look (every save is newer than the last).
+func familyOpts(core *coretest.Core) []envOpt {
+	core.Profiles = append(core.Profiles, *admin, *teen, *mama, *family)
+	core.SetFamily(family.ID, *mama, *teen)
+	var tick atomic.Int64
+	base := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	return []envOpt{withCore(core), func(d *Deps) {
+		d.Progress.Targets = core
+		d.Progress.Now = func() time.Time { return base.Add(time.Duration(tick.Add(1)) * time.Second) }
+	}}
+}
+
+// watch records a position of series 1396 (source beta, voice Дубляж, 720p)
+// as u watching it.
+func (e *appEnv) watch(t *testing.T, u *addonkit.User, season, episode int, posMs int64) {
+	t.Helper()
+	if err := e.api.d.Progress.Save(context.Background(), *u, online.Entry{Kind: "series", TMDBID: 1396, Season: season, Episode: episode,
+		PositionMs: posMs, DurationMs: 100_000, Source: "beta", Voice: "Дубляж", Quality: "720p", Title: "Бета", Rating: "12+", Year: 2020}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// own reads GET x/app/own of the series 1396 as u (the body as it is).
+func (e *appEnv) own(t *testing.T, u *addonkit.User) string {
+	t.Helper()
+	w := e.get("/own?kind=series&tmdbId=1396", u)
+	if w.Code != 200 {
+		t.Fatalf("own: %d %s", w.Code, w.Body)
+	}
+	return strings.TrimSpace(w.Body.String())
+}
+
+// A member who stopped at an episode of its own and then went on under the
+// Family: the own mark is that episode, the current place the Family's.
+func TestAppOwnShowsSeriesMark(t *testing.T) {
+	e := newAppEnv(t, familyOpts(&coretest.Core{})...)
+	e.watch(t, mama, 1, 2, 43_000)
+	e.watch(t, family, 1, 3, 65_000)
+
+	const want = `{"own":{"season":1,"episode":2,"positionMs":43000},"viaFamily":"Семья","current":{"season":1,"episode":3,"positionMs":65000}}`
+	if got := e.own(t, mama); got != want {
+		t.Fatalf("mama:\n got %s\nwant %s", got, want)
+	}
+	// a member that never watched it: no mark of its own, the Family's place is its current
+	const teenWant = `{"own":null,"viaFamily":"Семья","current":{"season":1,"episode":3,"positionMs":65000}}`
+	if got := e.own(t, teen); got != teenWant {
+		t.Fatalf("teen:\n got %s\nwant %s", got, teenWant)
+	}
+	// not a member: nothing
+	if got := e.own(t, admin); got != `{"own":null,"viaFamily":null,"current":null}` {
+		t.Fatalf("admin: %s", got)
+	}
+	// the Family itself has no mark of a place it watched
+	if got := e.own(t, family); got != `{"own":null,"viaFamily":null,"current":{"season":1,"episode":3,"positionMs":65000}}` {
+		t.Fatalf("family: %s", got)
+	}
+
+	for name, q := range map[string]string{"bad kind": "kind=game&tmdbId=1396", "no id": "kind=series", "zero id": "kind=series&tmdbId=0"} {
+		if w := e.get("/own?"+q, mama); w.Code != 400 {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if w := e.get("/own?kind=movie&tmdbId=1", teen); w.Code != 403 { // 18+ over the limit
+		t.Errorf("over the limit: %d %s", w.Code, w.Body)
+	}
+}
+
+// A movie: the mark is the place, with no episode.
+func TestAppOwnShowsMovieMark(t *testing.T) {
+	e := newAppEnv(t, familyOpts(&coretest.Core{})...)
+	ctx := context.Background()
+	ps := e.api.d.Progress
+	if err := ps.Save(ctx, *mama, online.Entry{Kind: "movie", TMDBID: 438631, PositionMs: 30_000, DurationMs: 100_000, Source: "alpha", Title: "Альфа", Rating: "12+"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ps.Save(ctx, *family, online.Entry{Kind: "movie", TMDBID: 438631, PositionMs: 80_000, DurationMs: 100_000, Source: "alpha", Title: "Альфа", Rating: "12+"}); err != nil {
+		t.Fatal(err)
+	}
+	w := e.get("/own?kind=movie&tmdbId=438631", mama)
+	const want = `{"own":{"season":0,"episode":0,"positionMs":30000},"viaFamily":"Семья","current":{"season":0,"episode":0,"positionMs":80000}}`
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// Going back to the own mark: the Family's rows of the title go, the own
+// episode is the place, and «Сразу» goes on from it.
+func TestAppOwnRestoreThenQuickResumesOwn(t *testing.T) {
+	e := newAppEnv(t, familyOpts(&coretest.Core{})...)
+	e.watch(t, mama, 1, 1, 43_000)
+	e.watch(t, family, 1, 2, 65_000)
+	quick := func() (runAnswer, int) {
+		t.Helper()
+		a, w := e.run(t, call("series", 1396, "", `,"quick":true`), mama)
+		if w.Code != 200 || a.Play == nil {
+			t.Fatalf("quick: %d %s", w.Code, w.Body)
+		}
+		pr, err := online.ParsePlayRef(a.Play.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, rc, err := e.api.d.Online.Refs.Open(pr.R)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a, rc.Episode
+	}
+
+	// under the Family: its episode, from its position
+	if a, ep := quick(); ep != 2 || a.Play.StartSec != 65 {
+		t.Fatalf("before: episode %d from %v", ep, a.Play.StartSec)
+	}
+
+	w := e.post("/own", `{"kind":"series","tmdbId":1396}`, mama)
+	if w.Code != 204 || w.Body.Len() != 0 {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if got := e.own(t, mama); got != `{"own":null,"viaFamily":null,"current":{"season":1,"episode":1,"positionMs":43000}}` {
+		t.Fatalf("after: %s", got)
+	}
+	// the own mark is the place: its episode, from its position
+	if a, ep := quick(); ep != 1 || a.Play.StartSec != 43 {
+		t.Fatalf("after: episode %d from %v", ep, a.Play.StartSec)
+	}
+	// nothing left to go back to
+	if w := e.post("/own", `{"kind":"series","tmdbId":1396}`, mama); w.Code != 409 || errOf(w) != "Своего места здесь нет" {
+		t.Fatalf("again: %d %s", w.Code, w.Body)
+	}
+	// the Family's report that was already late does not come back
+	if got := e.own(t, mama); !strings.Contains(got, `"viaFamily":null`) {
+		t.Fatalf("still the Family's: %s", got)
+	}
+	// another profile's mark is its own: teen has none
+	if w := e.post("/own", `{"kind":"series","tmdbId":1396}`, teen); w.Code != 409 {
+		t.Fatalf("teen: %d %s", w.Code, w.Body)
+	}
+	for name, c := range map[string]struct {
+		u    *addonkit.User
+		body string
+		code int
+	}{
+		"bad kind":   {mama, `{"kind":"game","tmdbId":1396}`, 400},
+		"no id":      {mama, `{"kind":"series"}`, 400},
+		"not JSON":   {mama, `nope`, 400},
+		"over limit": {teen, `{"kind":"movie","tmdbId":1}`, 403},
+	} {
+		if w := e.post("/own", c.body, c.u); w.Code != c.code {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+}
+
+// A ref another profile made plays under any profile, from the position of
+// the call (not the profile's own memory), in the ref's quality, behind that
+// profile's own limits, and its progress is the profile's.
+func TestRunWithForeignRefAndStartSec(t *testing.T) {
+	e := newAppEnv(t)
+	src := e.step(t, call("movie", 438631, "", ""))
+	files := e.step(t, call("movie", 438631, src.Rows[0].Ref, ""))
+	quality := e.step(t, call("movie", 438631, files.Rows[0].Ref, ""))
+	made, w := e.run(t, call("movie", 438631, quality.Rows[1].Ref, ""), mama) // 720p
+	if w.Code != 200 || made.Play == nil {
+		t.Fatalf("run: %d %s", w.Code, w.Body)
+	}
+	// teen remembers its own place, in another quality
+	if err := e.api.d.Progress.Save(context.Background(), *teen, online.Entry{Kind: "movie", TMDBID: 438631, PositionMs: 20_000, DurationMs: 100_000,
+		Source: "alpha", Voice: "Многоголосый", Quality: "1080p", Title: "Альфа", Rating: "12+"}); err != nil {
+		t.Fatal(err)
+	}
+
+	a, w := e.run(t, call("movie", 438631, made.Play.Ref, `,"startSec":61`), teen)
+	if w.Code != 200 || a.Pick || a.Play == nil || a.Play.StartSec != 61 || a.Play.Quality.Current != "720p" {
+		t.Fatalf("startSec 61: %d %s", w.Code, w.Body)
+	}
+	// an explicit zero is the start, not the profile's memory
+	if a, w := e.run(t, call("movie", 438631, made.Play.Ref, `,"startSec":0`), teen); w.Code != 200 || a.Play == nil || a.Play.StartSec != 0 {
+		t.Fatalf("startSec 0: %d %s", w.Code, w.Body)
+	}
+	// no startSec: the profile's own place, as for any play
+	if a, w := e.run(t, call("movie", 438631, made.Play.Ref, ""), teen); w.Code != 200 || a.Play == nil || a.Play.StartSec != 20 {
+		t.Fatalf("no startSec: %d %s", w.Code, w.Body)
+	}
+
+	// the position the player then sends is teen's, with the ref's source and voice
+	e.putApp(t, teen, a.Play.Session, `"positionMs":70000,"durationMs":100000`)
+	got := e.saved(t, teen, "movie", 438631)
+	if len(got.Entries) != 1 || got.Entries[0].PositionMs != 70_000 || got.Entries[0].Source != "alpha" || got.Entries[0].Quality != "720p" {
+		t.Fatalf("teen's entry: %+v", got.Entries)
+	}
+	if m := e.saved(t, mama, "movie", 438631); len(m.Entries) != 0 {
+		t.Fatalf("the maker's history changed: %+v", m.Entries)
+	}
+
+	// a ref of a title over the profile's limit stays refused
+	refs, _ := fileRefs(t, e.env, admin, "1") // 18+
+	over := online.PlayRef{K: online.RefPlay, R: refs[0]}.Encode()
+	if w := e.post("/run", call("movie", 1, over, `,"startSec":5`), teen); w.Code != 403 {
+		t.Fatalf("over the limit: %d %s", w.Code, w.Body)
+	}
+}
+
+// The ref of the web player's answer is the one it sends to a TV: the TV's
+// profile runs it from the position it was sent, with no choice.
+func TestWebSendToRefRunsInApp(t *testing.T) {
+	e := newAppEnv(t)
+	refs, _ := fileRefs(t, e.env, mama, "438631")
+	played, w := e.play(t, mama, playBody(refs[0], `,"quality":"720p"`))
+	if w.Code != 200 {
+		t.Fatalf("play: %d %s", w.Code, w.Body)
+	}
+	var body struct{ SendRef string }
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.SendRef == "" {
+		t.Fatalf("no sendRef: %s", w.Body)
+	}
+	pr, err := online.ParsePlayRef(body.SendRef)
+	if err != nil || pr.K != online.RefPlay || pr.R != refs[0] || pr.Q != played.Quality.Current || pr.Q != "720p" {
+		t.Fatalf("sendRef %+v %v (the play's quality %q)", pr, err, played.Quality.Current)
+	}
+
+	a, w := e.run(t, call("movie", 438631, body.SendRef, `,"startSec":61`), teen)
+	if w.Code != 200 || a.Pick || a.Play == nil || a.Play.StartSec != 61 || a.Play.Quality.Current != "720p" {
+		t.Fatalf("run on the TV: %d %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), "sendRef") {
+		t.Fatalf("the app's answer carries the web's sendRef: %s", w.Body)
+	}
+	// a quality the web did not ask: the one it played in is sent
+	again, w := e.play(t, mama, playBody(refs[0], ""))
+	var plain struct{ SendRef string }
+	json.Unmarshal(w.Body.Bytes(), &plain)
+	if pr, err := online.ParsePlayRef(plain.SendRef); err != nil || pr.Q == "" || pr.Q != again.Quality.Current {
+		t.Fatalf("default quality: %+v %v (played in %q)", pr, err, again.Quality.Current)
 	}
 }

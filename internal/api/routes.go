@@ -96,6 +96,7 @@ func Register(mux *http.ServeMux, d Deps) *API {
 	handle("DELETE /api/media/{sid}", on(a.closeSession))
 	handle("GET /api/progress", on(a.getProgress))
 	handle("PUT /api/progress", on(a.saveProgress))
+	handle("POST /api/progress/own", on(a.progressOwn))
 	handle("GET /api/available", a.available)
 	// the app protocol (app.go, app_run.go): the way as data for the native apps
 	handle("GET /api/app", on(a.appInfo))
@@ -105,6 +106,8 @@ func Register(mux *http.ServeMux, d Deps) *API {
 	handle("PUT /api/app/progress", on(a.appProgress))
 	handle("DELETE /api/app/play/{session}", on(a.appClose))
 	handle("GET /api/app/state", on(a.appState))
+	handle("GET /api/app/own", on(a.appOwn))
+	handle("POST /api/app/own", on(a.appRestoreOwn))
 
 	admin := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, adults(addonkit.RequireAdmin(h))) }
 	admin("GET /api/admin/status", a.status)
@@ -221,6 +224,7 @@ func onlineErr(w http.ResponseWriter, r *http.Request, err error) {
 		{online.ErrUnsupported, http.StatusUnsupportedMediaType},
 		{online.ErrBusy, http.StatusTooManyRequests},
 		{online.ErrNothing, http.StatusNotFound},
+		{online.ErrNotFound, http.StatusConflict}, // no own mark to go back to: not a missing route
 	} {
 		if errors.Is(err, c.err) {
 			writeErr(w, r, c.code, c.err.Error())

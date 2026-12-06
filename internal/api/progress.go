@@ -76,6 +76,9 @@ func (a *API) saveEntry(ctx context.Context, profile online.User, in progressReq
 
 // getProgress: GET /api/progress?kind=movie|series&tmdbId=N — a title's
 // entries of the profile, newest first, and the last choices (null: none).
+// For a member of a Family: own is the member's own place to go back to
+// (null: none) and viaFamily the name of the Family whose watching wrote the
+// current (newest) place (null: the member's own).
 func (a *API) getProgress(w http.ResponseWriter, r *http.Request) {
 	if a.d.Progress == nil {
 		http.NotFound(w, r)
@@ -95,13 +98,81 @@ func (a *API) getProgress(w http.ResponseWriter, r *http.Request) {
 		onlineErr(w, r, err)
 		return
 	}
-	out := map[string]any{"entries": entries, "last": nil}
+	own, err := a.ownMark(r.Context(), u, kind, id)
+	if err != nil {
+		onlineErr(w, r, err)
+		return
+	}
+	out := map[string]any{"entries": entries, "last": nil, "own": own, "viaFamily": viaFamily(entries)}
 	if len(entries) == 0 {
 		out["entries"] = []online.Entry{}
 	} else {
 		out["last"] = last
 	}
 	addonkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// ownMark is u's own place in a title to go back to (nil: none, or nothing
+// a Family changed).
+func (a *API) ownMark(ctx context.Context, u online.User, kind string, id int) (*online.OwnMark, error) {
+	m, ok, err := a.d.Progress.OwnFor(ctx, u, kind, id)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &m, nil
+}
+
+// viaFamily is the name of the Family whose watching wrote the newest of
+// entries (nil: the profile's own, or the Family has no name any more).
+func viaFamily(entries []online.Entry) *string {
+	if len(entries) == 0 || entries[0].ViaFamily == "" {
+		return nil
+	}
+	return &entries[0].ViaFamily
+}
+
+// ownRequest is the body of the routes that go back to the own mark.
+type ownRequest struct {
+	Kind   string `json:"kind"`
+	TMDBID int    `json:"tmdbId"`
+}
+
+// restoreOwn takes the profile back to its own mark in the title of the body
+// (behind the gate of the title): its rows a Family wrote there go back to
+// its own place. The place it went back to; a 409 «Своего места здесь нет»
+// when there is no mark.
+func (a *API) restoreOwn(w http.ResponseWriter, r *http.Request) (online.Entry, bool) {
+	var in ownRequest
+	if !decode(w, r, &in) {
+		return online.Entry{}, false
+	}
+	if (in.Kind != "movie" && in.Kind != "series") || in.TMDBID <= 0 {
+		writeErr(w, r, http.StatusBadRequest, online.ErrUnknownTitle.Error())
+		return online.Entry{}, false
+	}
+	u := userOf(r).HistoryUser()
+	if _, err := a.d.Online.Gate(r.Context(), u, in.Kind, in.TMDBID); err != nil {
+		onlineErr(w, r, err)
+		return online.Entry{}, false
+	}
+	e, err := a.d.Progress.RestoreOwn(r.Context(), u, in.Kind, in.TMDBID)
+	if err != nil {
+		onlineErr(w, r, err)
+		return online.Entry{}, false
+	}
+	return e, true
+}
+
+// progressOwn: POST /api/progress/own {kind, tmdbId} — «Вернуться к своей
+// отметке» of the web: the entry of the place it went back to.
+func (a *API) progressOwn(w http.ResponseWriter, r *http.Request) {
+	if a.d.Progress == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if e, ok := a.restoreOwn(w, r); ok {
+		addonkit.WriteJSON(w, http.StatusOK, e)
+	}
 }
 
 // posters puts the TMDB posters of titles watched online into the core's

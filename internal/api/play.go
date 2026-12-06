@@ -115,7 +115,24 @@ func (a *API) play(w http.ResponseWriter, r *http.Request) {
 		onlineErr(w, r, err)
 		return
 	}
+	st.body["sendRef"] = sendRef(in.Ref, in.Quality, st.res.Quality)
 	addonkit.WriteJSON(w, http.StatusOK, st.body)
+}
+
+// sendRef is the play-ref the web player hands to «Продолжить на TV»: the
+// file of the play (ref) in the quality it plays in (asked: the one the
+// request named, when the resolved one is not known). It is the one format of
+// the rows and of x/app/run's play.ref, so the TV's profile runs it with the
+// position it was sent, with no choice.
+func sendRef(ref, asked, resolved string) string {
+	q := asked
+	if resolved != "" {
+		q = resolved
+	}
+	if len(q) > online.MaxQualityName {
+		q = ""
+	}
+	return online.PlayRef{K: online.RefPlay, R: ref, Q: q}.Encode()
 }
 
 // started is a play that opened a proxy session: the answer for the

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-online/internal/coretest"
+	"github.com/antresol-app/antresol-addon-online/internal/online"
 	"github.com/antresol-app/antresol/addonkit"
 )
 
@@ -215,5 +216,106 @@ func TestOnlineProgressGate(t *testing.T) {
 	}
 	if w := e.do("PUT", "/api/addons/online/x/progress", body, teen); w.Code != 204 {
 		t.Fatalf("teen 12+: %d %s", w.Code, w.Body)
+	}
+}
+
+// The web's progress answer carries the own mark and the Family that wrote the
+// current place; going back to the mark is POST progress/own, which answers
+// with the place it went back to.
+func TestProgressOwnRoutes(t *testing.T) {
+	core := &coretest.Core{}
+	e := newEnv(t, fakeOnline(t, false), familyOpts(core)...)
+	ps := e.api.d.Progress
+	ctx := context.Background()
+	save := func(u *addonkit.User, season, episode int, pos int64) {
+		t.Helper()
+		if err := ps.Save(ctx, *u, online.Entry{Kind: "series", TMDBID: 3, Season: season, Episode: episode, PositionMs: pos, DurationMs: 100_000,
+			Source: "alpha", Voice: "Дубляж", Quality: "1080p", Title: "Альфа", Rating: "12+"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type view struct {
+		Entries []struct {
+			Season, Episode int
+			PositionMs      int64
+			ViaFamily       string
+		}
+		Own *struct {
+			Season, Episode int
+			PositionMs      int64
+			DurationMs      int64
+			Played          bool
+		}
+		ViaFamily *string
+	}
+	get := func(u *addonkit.User) (view, string) {
+		t.Helper()
+		w := e.do("GET", "/api/addons/online/x/progress?kind=series&tmdbId=3", "", u)
+		var v view
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
+			t.Fatalf("get: %d %s", w.Code, w.Body)
+		}
+		return v, w.Body.String()
+	}
+
+	// nothing watched: the keys are there, null
+	if _, raw := get(mama); !strings.Contains(raw, `"own":null`) || !strings.Contains(raw, `"viaFamily":null`) {
+		t.Fatalf("empty: %s", raw)
+	}
+
+	save(mama, 1, 1, 43_000)
+	save(family, 1, 2, 65_000)
+	v, raw := get(mama)
+	if v.Own == nil || v.Own.Season != 1 || v.Own.Episode != 1 || v.Own.PositionMs != 43_000 || v.Own.DurationMs != 100_000 || v.Own.Played ||
+		v.ViaFamily == nil || *v.ViaFamily != "Семья" || len(v.Entries) != 2 || v.Entries[0].Episode != 2 || v.Entries[0].ViaFamily != "Семья" {
+		t.Fatalf("under the Family: %s", raw)
+	}
+	// a profile of its own watching only has neither
+	save(admin, 1, 1, 10_000)
+	if v, raw := get(admin); v.Own != nil || v.ViaFamily != nil {
+		t.Fatalf("admin: %s", raw)
+	}
+
+	w := e.do("POST", "/api/addons/online/x/progress/own", `{"kind":"series","tmdbId":3}`, mama)
+	var got struct {
+		Kind                   string
+		TmdbID                 int `json:"tmdbId"`
+		Season, Episode        int
+		PositionMs, DurationMs int64
+		Finished               bool
+		Source, Voice, Quality string
+		ViaFamily              string
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != 200 || err != nil || got.Kind != "series" || got.TmdbID != 3 || got.Season != 1 ||
+		got.Episode != 1 || got.PositionMs != 43_000 || got.Finished || got.Source != "alpha" || got.Quality != "1080p" || got.ViaFamily != "" {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	if v, raw := get(mama); v.Own != nil || v.ViaFamily != nil || len(v.Entries) != 1 || v.Entries[0].Episode != 1 {
+		t.Fatalf("after: %s", raw)
+	}
+	if w := e.do("POST", "/api/addons/online/x/progress/own", `{"kind":"series","tmdbId":3}`, mama); w.Code != 409 || errOf(w) != "Своего места здесь нет" {
+		t.Fatalf("again: %d %s", w.Code, w.Body)
+	}
+
+	// who may ask, and what
+	for name, c := range map[string]struct {
+		u    *addonkit.User
+		body string
+		code int
+	}{
+		"kid":        {kid, `{"kind":"series","tmdbId":3}`, 403},
+		"no profile": {nil, `{"kind":"series","tmdbId":3}`, 403},
+		"over limit": {teen, `{"kind":"movie","tmdbId":1}`, 403},
+		"bad kind":   {mama, `{"kind":"game","tmdbId":3}`, 400},
+		"no id":      {mama, `{"kind":"series"}`, 400},
+		"not JSON":   {mama, `{`, 400},
+	} {
+		if w := e.do("POST", "/api/addons/online/x/progress/own", c.body, c.u); w.Code != c.code {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	e.enabled.Store(false)
+	if w := e.do("POST", "/api/addons/online/x/progress/own", `{"kind":"series","tmdbId":3}`, mama); w.Code != 404 {
+		t.Errorf("off: %d %s", w.Code, w.Body)
 	}
 }

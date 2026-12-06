@@ -14,6 +14,8 @@ package api
 //	PUT    /api/app/progress         the position of a play's session (204)
 //	DELETE /api/app/play/{session}   the player's close (204)
 //	GET    /api/app/state            the ways' progress ({ways}): none of this addon's
+//	GET    /api/app/own?kind=&tmdbId=  a Family member's own mark of a title ({own, viaFamily, current})
+//	POST   /api/app/own              back to the own mark (204)
 //
 // A row's ref is opaque to the app: it carries the signed ref of the level
 // or file it leads to, so every call stands alone. The labels are in the
@@ -174,6 +176,79 @@ func (a *API) library() online.LibraryLookup {
 		return nil
 	}
 	return a.d.Progress.Lib
+}
+
+// --- the own mark ---
+
+// appPlace is a place in a title: the episode (0, 0: a movie) and the
+// position in it.
+type appPlace struct {
+	Season     int   `json:"season"`
+	Episode    int   `json:"episode"`
+	PositionMs int64 `json:"positionMs"`
+}
+
+// appOwnAnswer is the answer of GET /api/app/own. Own is the member's own
+// place to go back to (null: none, or nothing a Family changed), Current its
+// place now (the newest of the title) and ViaFamily the name of the Family
+// whose watching wrote it (null: the profile's own).
+type appOwnAnswer struct {
+	Own       *appPlace `json:"own"`
+	ViaFamily *string   `json:"viaFamily"`
+	Current   *appPlace `json:"current"`
+}
+
+// appOwn: GET /api/app/own?kind=&tmdbId= — where the profile is in a title and
+// the own place it can go back to when a Family's watching moved it. A profile
+// that is in no Family has no mark and no Family (own and viaFamily are null).
+func (a *API) appOwn(w http.ResponseWriter, r *http.Request) {
+	if a.d.Progress == nil {
+		http.NotFound(w, r)
+		return
+	}
+	kind, id, ok := titleOf(w, r)
+	if !ok {
+		return
+	}
+	ctx, u := r.Context(), userOf(r).HistoryUser()
+	if _, err := a.d.Online.Gate(ctx, u, kind, id); err != nil {
+		onlineErr(w, r, err)
+		return
+	}
+	entries, _, err := a.d.Progress.Get(ctx, u, kind, id)
+	if err != nil {
+		onlineErr(w, r, err)
+		return
+	}
+	mark, err := a.ownMark(ctx, u, kind, id)
+	if err != nil {
+		onlineErr(w, r, err)
+		return
+	}
+	out := appOwnAnswer{ViaFamily: viaFamily(entries)}
+	if mark != nil {
+		out.Own = &appPlace{Season: mark.Season, Episode: mark.Episode, PositionMs: mark.PositionMs}
+	}
+	if len(entries) > 0 {
+		out.Current = &appPlace{Season: entries[0].Season, Episode: entries[0].Episode, PositionMs: entries[0].PositionMs}
+	}
+	addonkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// appRestoreOwn: POST /api/app/own {kind, tmdbId} — back to the own mark
+// (204): the rows of the title a Family wrote go back to the profile's own
+// place, which «Сразу» then goes on from. 409 «Своего места здесь нет» when
+// there is no mark (404 would say the way is gone). It reaches this addon's
+// own history only: the library has its own way back, which the server's app
+// route takes.
+func (a *API) appRestoreOwn(w http.ResponseWriter, r *http.Request) {
+	if a.d.Progress == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, ok := a.restoreOwn(w, r); ok {
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // --- the refs ---
