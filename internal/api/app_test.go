@@ -1248,6 +1248,26 @@ func TestAppOwnRestoreThenQuickResumesOwn(t *testing.T) {
 		t.Fatalf("before: episode %d from %v", ep, a.Play.StartSec)
 	}
 
+	// another profile's restore, while mama's mark is still there: nothing for
+	// it to go back to (409), and mama's mark and the other's own place stay
+	const markOfMama = `{"own":{"season":1,"episode":1,"positionMs":43000},"viaFamily":"Семья","current":{"season":1,"episode":2,"positionMs":65000}}`
+	if got := e.own(t, mama); got != markOfMama {
+		t.Fatalf("mama's mark before: %s", got)
+	}
+	for _, u := range []*addonkit.User{teen, admin} {
+		if w := e.post("/own", `{"kind":"series","tmdbId":1396}`, u); w.Code != 409 || errOf(w) != "Своего места здесь нет" {
+			t.Fatalf("%s: %d %s", u.Name, w.Code, w.Body)
+		}
+	}
+	if got := e.own(t, mama); got != markOfMama {
+		t.Fatalf("mama's mark after the others' attempts: %s", got)
+	}
+	// teen's own place, carried by the Family, was not touched either
+	if got := e.own(t, teen); got != `{"own":null,"viaFamily":"Семья","current":{"season":1,"episode":2,"positionMs":65000}}` {
+		t.Fatalf("teen after its attempt: %s", got)
+	}
+
+	// and mama's own restore still works
 	w := e.post("/own", `{"kind":"series","tmdbId":1396}`, mama)
 	if w.Code != 204 || w.Body.Len() != 0 {
 		t.Fatalf("restore: %d %s", w.Code, w.Body)
@@ -1266,10 +1286,6 @@ func TestAppOwnRestoreThenQuickResumesOwn(t *testing.T) {
 	// the Family's report that was already late does not come back
 	if got := e.own(t, mama); !strings.Contains(got, `"viaFamily":null`) {
 		t.Fatalf("still the Family's: %s", got)
-	}
-	// another profile's mark is its own: teen has none
-	if w := e.post("/own", `{"kind":"series","tmdbId":1396}`, teen); w.Code != 409 {
-		t.Fatalf("teen: %d %s", w.Code, w.Body)
 	}
 	for name, c := range map[string]struct {
 		u    *addonkit.User
