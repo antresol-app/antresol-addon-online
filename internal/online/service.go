@@ -1031,7 +1031,7 @@ func (s *Service) Resolve(ctx context.Context, u User, ref, quality string, bypa
 			cands = append(cands, candidate{raw: raw, quality: i})
 		}
 	}
-	won, pr, dash, bad, err := s.race(ctx, cands, func(c candidate) http.Header { return forSite(h, site, c.raw) },
+	won, pr, dash, bad, err := s.race(ctx, cands, func(c candidate) http.Header { return forSite(s.withReferer(h, c.raw), site, c.raw) },
 		func(c candidate, err error) {
 			s.log().Info("online: probe", "source", rc.Source, "quality", quals[c.quality].Name, "err", err)
 		})
@@ -1051,7 +1051,7 @@ func (s *Service) Resolve(ctx context.Context, u User, ref, quality string, bypa
 			case <-time.After(subsCallWait):
 			}
 		}
-		return Resolved{Kind: pr.kind, URL: c.raw, Headers: h, Subtitles: subs, Qualities: names(item.Qualities),
+		return Resolved{Kind: pr.kind, URL: c.raw, Headers: s.withReferer(h, c.raw), Subtitles: subs, Qualities: names(item.Qualities),
 			Quality: quals[c.quality].Name, Ctx: rc, CookieSite: site, root: pr.root}, nil
 	}
 	sawDASH, failed = sawDASH || dash, failed+bad
@@ -1347,6 +1347,25 @@ func sanitizeHeaders(m map[string]string) http.Header {
 	if h.Get("User-Agent") == "" {
 		h.Set("User-Agent", UserAgent)
 	}
+	return h
+}
+
+// withReferer is h with the Referer the stream host expects when the source
+// names none: the origin of raw ("https://host/"). A stream host may drop a
+// request that has a browser User-Agent and no Referer; it takes any
+// Referer, so the stream's own is sent. A Referer the source gives stays,
+// and a stream on the Lampac origin gets none (it needs none, and its
+// address stays off third-party hosts the play may reach).
+func (s *Service) withReferer(h http.Header, raw string) http.Header {
+	if h.Get("Referer") != "" {
+		return h
+	}
+	p, err := url.Parse(raw)
+	if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || s.up.isLampac(p) {
+		return h
+	}
+	h = h.Clone()
+	h.Set("Referer", p.Scheme+"://"+p.Host+"/")
 	return h
 }
 

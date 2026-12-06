@@ -480,6 +480,107 @@ func TestCookieOnlyToTheSourceSiteInResolve(t *testing.T) {
 	}
 }
 
+// A stream host that drops a request with no Referer: a source that names
+// none gets the stream's own origin, on the probe and on every proxied
+// fetch of the play (a playlist, a segment); a Referer the source gives is
+// kept as it is.
+func TestResolveSendsOriginRefererWhenSourceNamesNone(t *testing.T) {
+	for _, c := range []struct {
+		name, headers, want string
+	}{
+		{"none", ``, ""},
+		{"source's own", `,"headers":{"Referer":"https://player.example/"}`, "https://player.example/"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var mu sync.Mutex
+			seen := map[string]string{} // path -> Referer of its last request
+			cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				seen[r.URL.Path] = r.Header.Get("Referer")
+				mu.Unlock()
+				if r.Header.Get("Referer") == "" { // the host drops it, as a closed connection
+					hj, ok := w.(http.Hijacker)
+					if !ok {
+						t.Error("no hijacker")
+						return
+					}
+					conn, _, _ := hj.Hijack()
+					conn.Close()
+					return
+				}
+				w.Write([]byte("\x00\x00\x00\x18ftypmp42" + strings.Repeat("m", 600)))
+			}))
+			defer cdn.Close()
+			origin := "http://cdn.example:" + portOf(cdn) + "/"
+			want := c.want
+			if want == "" {
+				want = origin
+			}
+			level := `{"type":"movie","data":[{"method":"play","translate":"Дубляж","url":"` + origin + `a/v.mp4"` + c.headers + `}]}`
+			s := fakeService(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(level)) }), dune)
+			up := testNet(t, "lampac.test:9118", []string{"cdn.example"}, cdn.Listener.Addr().String())
+			s.Upstream = up
+			s.Proxy = &Proxy{Key: proxyKey, HTTP: up}
+			ctx := context.Background()
+			lv, err := s.Browse(ctx, adult(), s.Refs.Mint("/lite/alpha?id=1", RefContext{Kind: "movie", TMDBID: 1, Source: "alpha"}))
+			if err != nil || len(lv.Files) != 1 {
+				t.Fatalf("%+v %v", lv, err)
+			}
+			r, err := s.Resolve(ctx, adult(), lv.Files[0].Ref, "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := r.Headers.Get("Referer"); got != want {
+				t.Fatalf("Resolved.Headers Referer %q, want %q", got, want)
+			}
+			if r.Headers.Get("User-Agent") != UserAgent {
+				t.Fatalf("User-Agent %q", r.Headers.Get("User-Agent"))
+			}
+			sid, err := s.Proxy.Open(1, r, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if w := get(s.Proxy, 1, s.Proxy.URL(sid, r.URL, "")); w.Code != 200 {
+				t.Fatalf("proxy of the stream: %d", w.Code)
+			}
+			if w := get(s.Proxy, 1, s.Proxy.URL(sid, origin+"a/seg.mp4", "")); w.Code != 200 {
+				t.Fatalf("proxy of another fetch: %d", w.Code)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if seen["/a/v.mp4"] != want || seen["/a/seg.mp4"] != want {
+				t.Fatalf("Referer on the wire %v, want %q", seen, want)
+			}
+		})
+	}
+}
+
+// A stream on the Lampac origin, an unusable URL and a Referer the source
+// gives are left as they are.
+func TestWithRefererLeavesOthersAlone(t *testing.T) {
+	l, err := NewLampac("http://lampac.test:9118/?uid=secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{up: upstream{lampac: l}}
+	if got := s.withReferer(http.Header{}, "http://lampac.test:9118/s/1.m3u8").Get("Referer"); got != "" {
+		t.Fatalf("Lampac origin: %q", got)
+	}
+	for _, raw := range []string{"", "ftp://cdn.example/a", "http:///a", "::"} {
+		if got := s.withReferer(http.Header{}, raw).Get("Referer"); got != "" {
+			t.Fatalf("%q: %q", raw, got)
+		}
+	}
+	in := http.Header{"Referer": {"https://player.example/x"}}
+	if got := s.withReferer(in, "https://cdn.example/a").Get("Referer"); got != "https://player.example/x" {
+		t.Fatalf("source's own: %q", got)
+	}
+	in = http.Header{}
+	if got := s.withReferer(in, "https://cdn.example:8443/a/b.m3u8?t=1").Get("Referer"); got != "https://cdn.example:8443/" || in.Get("Referer") != "" {
+		t.Fatalf("origin: %q (input %v)", got, in)
+	}
+}
+
 // A title answered from the library after a failing TMDB read is kept
 // for a minute, not a day: TMDB is asked again soon.
 func TestTitleFallbackCachedBriefly(t *testing.T) {

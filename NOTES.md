@@ -1,3 +1,7 @@
+## 0.2.1
+
+- Streams that refuse a request without a Referer now play: the stream's own origin is sent.
+
 ## Family and TV
 
 - Under a Family profile, what the Family watches reaches its members, and a member's own marks come from the member's own watching only. When a Family is deleted, the rows it carried become its members' own.
