@@ -38,6 +38,8 @@ func init() {
 		// «Продолжить отсюда» and «Продолжить на TV» (family.adopt)
 		"Нет места, с которого можно продолжить": "There is nothing to continue from",
 		"Это место уже изменилось":               "That place has changed",
+		// going back to one's own place (RestoreOwn)
+		"Своего места здесь нет": "You have no place of your own here",
 		// the routes (internal/api) and the start (main)
 		"Расширение запускается":    "The addon is starting",
 		"Расширение не готово":      "The addon is not ready",

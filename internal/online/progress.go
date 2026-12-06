@@ -105,6 +105,10 @@ type Entry struct {
 	// older than the stored entry is ignored, so a queue replayed later
 	// never overwrites a newer position; it is clamped to now.
 	At time.Time `json:"-"`
+	// ViaFamilyUID is the Family whose watching wrote the row ("": the
+	// profile's own); ViaFamily its name (Get only).
+	ViaFamilyUID string `json:"-"`
+	ViaFamily    string `json:"viaFamily,omitempty"`
 }
 
 // Last is what the picker preselects: the newest entry's choices.
@@ -124,9 +128,13 @@ type ProgressStore struct {
 	Lib      LibraryLookup   // nil: no mirror, nothing counts as in the library
 	Progress LibraryProgress // nil: no mirror
 	// Users gives a stored uid its profile id for SeedLibrary (nil: no
-	// seeding); a uid it does not list is skipped.
+	// seeding); a uid it does not list is skipped. Get names the Family
+	// that carried a row by it.
 	Users UserLister
-	Now   func() time.Time
+	// Targets names the members a Family's saves are carried to (nil: not
+	// carried); kept targetsTTL by profile.
+	Targets WriteTargets
+	Now     func() time.Time
 
 	once sync.Once
 	// eps: the library episodes a profile sees of a series, kept for
@@ -134,6 +142,8 @@ type ProgressStore struct {
 	// mirrored: the position of an entry's last mirror, for mirrorEvery.
 	eps      *ttlCache[epsKey, map[[2]int]int64]
 	mirrored *ttlCache[mirrorKey, int64]
+	// fam: the write targets of a profile (by id), on the store's clock
+	fam *ttlCache[int64, []addonkit.User]
 }
 
 type epsKey struct {
@@ -160,6 +170,8 @@ func (p *ProgressStore) caches() {
 	p.once.Do(func() {
 		p.eps = newTTLCache[epsKey, map[[2]int]int64](1000, episodesTTL)
 		p.mirrored = newTTLCache[mirrorKey, int64](5000, episodesTTL)
+		p.fam = newTTLCache[int64, []addonkit.User](1000, targetsTTL)
+		p.fam.now = p.now
 	})
 }
 
@@ -234,6 +246,10 @@ func b2i(b bool) int {
 // resume point approximate), and the time played counts in «Статистика»
 // (a played save). A failing mirror is logged, not returned: the online
 // position is stored and the next save mirrors again.
+//
+// The save is the profile's own: it writes its own mark (family_write.go).
+// When u is a Family, the save is carried to its members' rows too, tagged
+// with it; their marks and their library progress are not touched.
 func (p *ProgressStore) Save(ctx context.Context, u User, e Entry) error {
 	return p.save(ctx, u, e, mirrorPlayed)
 }
@@ -259,23 +275,28 @@ func (p *ProgressStore) save(ctx context.Context, u User, e Entry, mode mirrorMo
 	if !e.At.IsZero() && e.At.Before(at) {
 		at = e.At
 	}
-	res, err := p.DB.ExecContext(ctx, `INSERT INTO online_progress(user_uid,kind,tmdb_id,season,episode,position_ms,duration_ms,finished,source,voice,quality,updated_at,
-	  title,rating,year,poster,next_season,next_episode,last_listed,in_library)
-	  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)
-	  ON CONFLICT(user_uid,kind,tmdb_id,season,episode) DO UPDATE SET position_ms=excluded.position_ms, duration_ms=excluded.duration_ms,
-	  finished=excluded.finished, source=excluded.source, voice=excluded.voice, quality=excluded.quality, updated_at=excluded.updated_at,
-	  title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE online_progress.title END,
-	  rating=CASE WHEN excluded.title<>'' THEN excluded.rating ELSE online_progress.rating END,
-	  year=CASE WHEN excluded.title<>'' THEN excluded.year ELSE online_progress.year END,
-	  poster=CASE WHEN excluded.poster<>'' THEN excluded.poster ELSE online_progress.poster END,
-	  next_season=excluded.next_season, next_episode=excluded.next_episode, last_listed=excluded.last_listed, in_library=0
-	  WHERE excluded.updated_at >= online_progress.updated_at`,
-		u.UID, e.Kind, e.TMDBID, e.Season, e.Episode, e.PositionMs, e.DurationMs, b2i(e.Finished), e.Source, e.Voice, e.Quality,
-		at.UTC().Format(onlineTS), e.Title, e.Rating, e.Year, e.Poster, e.NextSeason, e.NextEpisode, b2i(e.LastListed))
+	members := p.targets(ctx, u) // before the transaction: a call to the core
+	ts := at.UTC().Format(onlineTS)
+	tx, err := p.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("online progress: %w", err)
 	}
-	if n, err := res.RowsAffected(); err == nil && n == 0 {
+	defer tx.Rollback()
+	n, err := writeRow(ctx, tx, u.UID, e, ts, "")
+	if err == nil {
+		err = writeOwn(ctx, tx, u.UID, e, ts, n)
+	}
+	if err == nil && n > 0 && len(members) > 0 {
+		// a save stale for the Family is stale for its members too
+		err = fanOut(ctx, tx, u.UID, members, e, ts)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		return fmt.Errorf("online progress: %w", err)
+	}
+	if n == 0 {
 		return nil // a stale save: the stored entry is newer
 	}
 	if p.Lib == nil || p.Progress == nil || mode == mirrorNone {
@@ -405,14 +426,14 @@ func (p *ProgressStore) local(ctx context.Context, userID, id int64) (addonkit.P
 }
 
 const selectOnline = `SELECT user_uid, kind, tmdb_id, season, episode, position_ms, duration_ms, finished, source, voice, quality, updated_at,
-  title, rating, year, poster, next_season, next_episode, last_listed, in_library FROM online_progress o `
+  title, rating, year, poster, next_season, next_episode, last_listed, in_library, via_family FROM online_progress o `
 
 func scanOnline(rows *sql.Rows) (Entry, error) {
 	var e Entry
 	var fin, last, inLib int
 	var ts string
 	if err := rows.Scan(&e.UID, &e.Kind, &e.TMDBID, &e.Season, &e.Episode, &e.PositionMs, &e.DurationMs, &fin, &e.Source, &e.Voice, &e.Quality, &ts,
-		&e.Title, &e.Rating, &e.Year, &e.Poster, &e.NextSeason, &e.NextEpisode, &last, &inLib); err != nil {
+		&e.Title, &e.Rating, &e.Year, &e.Poster, &e.NextSeason, &e.NextEpisode, &last, &inLib, &e.ViaFamilyUID); err != nil {
 		return e, err
 	}
 	e.Finished, e.LastListed, e.InLibrary = fin != 0, last != 0, inLib != 0
@@ -443,7 +464,8 @@ func (p *ProgressStore) query(ctx context.Context, q string, args ...any) ([]Ent
 
 // Get lists a title's entries (every episode of a series), newest first,
 // and the newest one's choices (zero when there is none). An entry whose
-// library item was played locally after it carries the local position.
+// library item was played locally after it carries the local position; one
+// a Family's watching wrote names the Family (ViaFamily).
 func (p *ProgressStore) Get(ctx context.Context, u User, kind string, tmdbID int) ([]Entry, Last, error) {
 	if u.UID == "" {
 		return nil, Last{}, ErrNoProfile
@@ -458,6 +480,7 @@ func (p *ProgressStore) Get(ctx context.Context, u User, kind string, tmdbID int
 	if err := p.withLocal(ctx, u.ID, out); err != nil {
 		return nil, Last{}, err
 	}
+	p.familyNames(ctx, out)
 	n := out[0]
 	return out, Last{Source: n.Source, Voice: n.Voice, Quality: n.Quality, Season: n.Season, Episode: n.Episode}, nil
 }
@@ -614,6 +637,8 @@ const maxSeedRows = 5000
 // kept: the core ignores an older position. Each online position is
 // seeded at most once, and never one the mirror already wrote
 // (in_library): a library row deleted by «Не просмотрено» stays deleted.
+// A row a Family's watching carried to a profile is never seeded: the core
+// carries the library rows itself.
 // A uid the profiles (Users) do not list, or a kid's, is skipped. A row the
 // core refuses (its item over the profile's rating limit, or gone) is
 // skipped and marked, so it is not sent again; one log line counts them.
@@ -637,7 +662,7 @@ func (p *ProgressStore) SeedLibrary(ctx context.Context) error {
 		e   Entry
 	}
 	rows, err := p.DB.QueryContext(ctx, `SELECT user_uid, kind, tmdb_id, season, episode, position_ms, duration_ms, updated_at
-	  FROM online_progress WHERE in_library=0 ORDER BY kind, tmdb_id LIMIT ?`, maxSeedRows)
+	  FROM online_progress WHERE in_library=0 AND via_family='' ORDER BY kind, tmdb_id LIMIT ?`, maxSeedRows)
 	if err != nil {
 		return fmt.Errorf("online progress: %w", err)
 	}

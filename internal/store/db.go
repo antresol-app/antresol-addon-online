@@ -4,7 +4,8 @@
 // table and no foreign key, and 0029's backfill from the library's items
 // is cut (in_library comes from the import). 0004 is the addon's own state
 // (settings, import_state), 0005 the Family's carried places (via_family
-// and the profile's own marks). The one-time import from vault.db is import.go.
+// and the profile's own marks), 0006 the profiles' tombstones against the
+// Family's writes. The one-time import from vault.db is import.go.
 package store
 
 import (
@@ -127,8 +128,9 @@ func migrate(d *sql.DB, fsys fs.FS, dir string) error {
 }
 
 // DropProfilesExcept deletes the online_progress rows of every uid not in
-// uids (a deleted profile: the server's GET /users no longer lists it) and
-// returns how many went. An empty uids drops nothing: a server always has a
+// uids (a deleted profile: the server's GET /users no longer lists it), and
+// its own marks, series pointers and tombstones, and returns how many
+// online_progress rows went. An empty uids drops nothing: a server always has a
 // profile, so an empty list is a bad answer, not "everyone is gone".
 func DropProfilesExcept(ctx context.Context, d *sql.DB, uids []string) (int, error) {
 	if len(uids) == 0 {
@@ -146,10 +148,25 @@ func DropProfilesExcept(ctx context.Context, d *sql.DB, uids []string) (int, err
 	if len(keep) == 0 {
 		return 0, nil
 	}
-	res, err := d.ExecContext(ctx, `DELETE FROM online_progress WHERE user_uid NOT IN (`+strings.Join(keep, ", ")+`)`, args...)
+	in := ` WHERE user_uid NOT IN (` + strings.Join(keep, ", ") + `)`
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM online_progress`+in, args...)
 	if err != nil {
 		return 0, err
 	}
 	n, err := res.RowsAffected()
-	return int(n), err
+	if err != nil {
+		return 0, err
+	}
+	// its own marks, its series pointers and its tombstones go with it
+	for _, tbl := range []string{"online_progress_own", "online_progress_own_last", "online_family_cleared"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+tbl+in, args...); err != nil {
+			return 0, err
+		}
+	}
+	return int(n), tx.Commit()
 }

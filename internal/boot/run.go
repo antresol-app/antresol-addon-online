@@ -48,6 +48,9 @@ type Config struct {
 	// them (nil: no mirror).
 	Library         online.LibraryLookup
 	LibraryProgress online.LibraryProgress
+	// Targets names the members a Family's watching is carried to
+	// (*addonkit.Client); nil: not carried.
+	Targets online.WriteTargets
 	// Titles reads a TMDB title for «Смотреть онлайн»
 	// (coreadapt.Titles.Title); nil: every title is unavailable.
 	Titles      func(ctx context.Context, kind string, id int) (online.TitleCtx, error)
@@ -253,7 +256,7 @@ func bringUp(ctx context.Context, c Config) (*Booted, error) {
 		lg.Warn("online: no Lampac at its compose address yet; asked again every 30 s", "address", c.Helper.Helper.Address())
 	}
 	b.Online = b.build(conn)
-	b.Progress = &online.ProgressStore{DB: d.DB, Lib: c.Library, Progress: c.LibraryProgress, Users: c.Users, Now: c.Now}
+	b.Progress = &online.ProgressStore{DB: d.DB, Lib: c.Library, Progress: c.LibraryProgress, Users: c.Users, Targets: c.Targets, Now: c.Now}
 	return b, nil
 }
 

@@ -113,6 +113,7 @@ func main() {
 			Users:           core,
 			Library:         core,
 			LibraryProgress: core,
+			Targets:         core,
 			Titles:          titles.Title,
 		})
 		if err != nil {

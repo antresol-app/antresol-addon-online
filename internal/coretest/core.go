@@ -34,6 +34,13 @@ type Core struct {
 	Fail     error
 	// UsersFail, when set, is the error of Users.
 	UsersFail error
+	// Families are the write targets of each Family profile (by id) that
+	// FamilyWriteTargets answers; any other profile has none.
+	// TargetsFail, when set, is the error of FamilyWriteTargets, and
+	// TargetsCalls counts its calls.
+	Families     map[int64][]addonkit.User
+	TargetsFail  error
+	TargetsCalls int
 	// Now is the core's clock for a save without At (nil: time.Now).
 	Now func() time.Time
 
@@ -256,6 +263,36 @@ func (c *Core) Users(context.Context) ([]addonkit.User, error) {
 		return nil, c.UsersFail
 	}
 	return append([]addonkit.User(nil), c.Profiles...), nil
+}
+
+// FamilyWriteTargets is GET /family/write-targets: the members of Family
+// profile userID the addon writes its watched places to (empty, not nil,
+// for a profile that is not a Family).
+func (c *Core) FamilyWriteTargets(_ context.Context, userID int64) ([]addonkit.User, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.TargetsCalls++
+	if c.TargetsFail != nil {
+		return nil, c.TargetsFail
+	}
+	return append([]addonkit.User{}, c.Families[userID]...), nil
+}
+
+// SetFamily makes userID a Family with members (none: not a Family).
+func (c *Core) SetFamily(userID int64, members ...addonkit.User) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Families == nil {
+		c.Families = map[int64][]addonkit.User{}
+	}
+	c.Families[userID] = members
+}
+
+// Calls is how many times FamilyWriteTargets was called.
+func (c *Core) Calls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.TargetsCalls
 }
 
 // SetSources sets the sources of tracked title id (any kinds).

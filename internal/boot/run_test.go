@@ -301,13 +301,14 @@ func TestBoot_RemovesImportLeftoverWithoutSource(t *testing.T) {
 
 // TestBoot_WiresRoutesDeps: the service's titles, the subtitles' ffmpeg
 // and the proxy's base are set from Config, and the progress store is
-// built on the addon's database with the core's library and progress
+// built on the addon's database with the core's library, progress and
+// Family write targets
 // (also without Lampac: the store is the addon's own data).
 func TestBoot_WiresRoutesDeps(t *testing.T) {
 	core := &coretest.Core{}
 	titles := func(context.Context, string, int) (online.TitleCtx, error) { return online.TitleCtx{Title: "Т"}, nil }
 	b, err := run(t, Config{DataDir: t.TempDir(), LampacURL: "http://127.0.0.1:9118", FFmpeg: "/opt/ff/ffmpeg",
-		Titles: titles, Library: core, LibraryProgress: core, Users: core})
+		Titles: titles, Library: core, LibraryProgress: core, Users: core, Targets: core})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +321,7 @@ func TestBoot_WiresRoutesDeps(t *testing.T) {
 	}
 	p := b.Progress
 	if p == nil || p.DB != b.DB.DB || p.Lib != online.LibraryLookup(core) || p.Progress != online.LibraryProgress(core) ||
-		p.Users != online.UserLister(core) {
+		p.Users != online.UserLister(core) || p.Targets != online.WriteTargets(core) {
 		t.Fatalf("progress %+v", p)
 	}
 	b2, err := run(t, Config{DataDir: t.TempDir(), Library: core, LibraryProgress: core})

@@ -399,7 +399,7 @@ func TestMigrations_0003WithoutCoreTables(t *testing.T) {
 		vs = append(vs, v)
 	}
 	rows.Close()
-	if want := []int{1, 2, 3, 4, 5}; !slices.Equal(vs, want) {
+	if want := []int{1, 2, 3, 4, 5, 6}; !slices.Equal(vs, want) {
 		t.Fatalf("versions %v, want %v", vs, want)
 	}
 	// reopening applies nothing twice
@@ -457,7 +457,7 @@ func pkOf(t *testing.T, d *sql.DB, table string) []string {
 }
 
 // TestMigrations_0005OwnMarks: online_progress gets via_family (the uid of
-// the Family that wrote the row; '' for an own row), and the two tables of
+// the Family that wrote the row; empty for an own row), and the two tables of
 // a profile's own marks exist with their keys and no foreign key.
 func TestMigrations_0005OwnMarks(t *testing.T) {
 	d := openDB(t)
@@ -545,6 +545,36 @@ func TestDropProfilesExcept(t *testing.T) {
 	}
 	if c := count(t, d.DB, `SELECT count(*) FROM online_progress`); c != 3 {
 		t.Fatalf("%d rows left, want 3", c)
+	}
+}
+
+// TestDropProfilesExceptOwnMarks: a deleted profile's own marks, its series
+// pointers and its tombstones against the Family's writes go with its rows;
+// a listed profile's stay.
+func TestDropProfilesExceptOwnMarks(t *testing.T) {
+	ctx := context.Background()
+	d := openDB(t)
+	for _, uid := range []string{"uid-anna", "uid-gone"} {
+		for _, q := range []string{
+			`INSERT INTO online_progress_own(user_uid,kind,tmdb_id,season,episode,updated_at) VALUES(?,'series',7,1,2,'2026-12-06T10:00:00Z')`,
+			`INSERT INTO online_progress_own_last(user_uid,kind,tmdb_id,season,episode,updated_at) VALUES(?,'series',7,1,2,'2026-12-06T10:00:00Z')`,
+			`INSERT INTO online_family_cleared(user_uid,kind,tmdb_id,season,episode,cleared_at) VALUES(?,'series',7,1,3,'2026-12-06T10:00:00Z')`,
+		} {
+			if _, err := d.Exec(q, uid); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := DropProfilesExcept(ctx, d.DB, []string{"uid-anna"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tbl := range []string{"online_progress_own", "online_progress_own_last", "online_family_cleared"} {
+		if c := count(t, d.DB, `SELECT count(*) FROM `+tbl+` WHERE user_uid='uid-gone'`); c != 0 {
+			t.Errorf("%s: the deleted profile's rows are still there", tbl)
+		}
+		if c := count(t, d.DB, `SELECT count(*) FROM `+tbl+` WHERE user_uid='uid-anna'`); c != 1 {
+			t.Errorf("%s: the listed profile's row went", tbl)
+		}
 	}
 }
 
