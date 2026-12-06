@@ -376,3 +376,27 @@ func TestRecentOnePerTitleNewest(t *testing.T) {
 		t.Fatalf("no profiles %+v %v", got, err)
 	}
 }
+
+// A title in the library is the library's family view's, not the addon's: Recent
+// leaves it out (its newest row reached the library), whatever older rows of the
+// title did not.
+func TestRecentSkipsLibraryTitles(t *testing.T) {
+	e := newFamilyEnv(t)
+	ctx := context.Background()
+	since := e.now
+	snap := func(en Entry) Entry { en.Title, en.Rating, en.Year = "T", "12+", 2020; return en }
+	e.core.AddMovie(7)
+	e.core.AddEpisode(1396, 1, 2)
+	e.saveAs(t, boris, snap(Entry{Kind: "series", TMDBID: 1396, Season: 1, Episode: 1, PositionMs: 10, DurationMs: 100})) // not in the library
+	e.saveAs(t, boris, snap(Entry{Kind: "series", TMDBID: 1396, Season: 1, Episode: 2, PositionMs: 10, DurationMs: 100})) // in it, the newest
+	e.saveAs(t, boris, snap(Entry{Kind: "movie", TMDBID: 7, PositionMs: 10, DurationMs: 100}))                            // in the library
+	e.saveAs(t, anna, snap(Entry{Kind: "movie", TMDBID: 8, PositionMs: 10, DurationMs: 100}))                             // online only
+	got, err := e.ps.Recent(ctx, []string{anna.UID, boris.UID}, since, 10)
+	if err != nil || len(got) != 1 || got[0].TMDBID != 8 || got[0].UID != anna.UID {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// Of is not asked for library titles by the core, and answers as before
+	if got, _ := e.ps.Of(ctx, []string{boris.UID}, "movie", 7); len(got) != 1 {
+		t.Fatalf("of %+v", got)
+	}
+}

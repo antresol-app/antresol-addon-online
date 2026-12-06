@@ -210,10 +210,12 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref onli
 					}
 					continue
 				}
-			} else if len(lv.Voices) > 0 {
+			} else if series && len(lv.Voices) > 0 {
 				// the source lists voice-overs and the remembered one is not
 				// among them (a place another profile's was adopted: its voice
-				// may be gone): the person picks, no other is played unasked
+				// may be gone): the person picks, no other is played unasked. A
+				// series' voice-over is always a tab's name; a film's is its
+				// file's, matched among the files below
 				return ref, true, nil
 			}
 		}

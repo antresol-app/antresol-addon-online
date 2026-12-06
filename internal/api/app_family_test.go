@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"testing"
 
 	"github.com/antresol-app/antresol-addon-online/internal/online"
@@ -95,6 +96,46 @@ func TestAdoptThenQuickPicksWhenFilmVoiceGone(t *testing.T) {
 	e.step(t, call("movie", 438631, "", ""))
 	ps := e.api.d.Progress
 	for voice, wantPlay := range map[string]bool{"Многоголосый": true, "Озвучка, которой больше нет": false} {
+		if err := ps.Save(ctx, *mama, online.Entry{Kind: "movie", TMDBID: 438631, PositionMs: 30_000, DurationMs: 100_000,
+			Source: "alpha", Voice: voice, Title: "Альфа", Rating: "12+"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ps.AdoptFrom(ctx, *admin, mama.UID, "movie", 438631); err != nil {
+			t.Fatal(err)
+		}
+		a, w := e.run(t, call("movie", 438631, "", `,"quick":true`), admin)
+		if w.Code != 200 || (a.Play != nil) != wantPlay || a.Pick == wantPlay {
+			t.Fatalf("%s: %d %s", voice, w.Code, w.Body)
+		}
+		if wantPlay && a.Play.StartSec != 30 {
+			t.Fatalf("%s: start %v", voice, a.Play.StartSec)
+		}
+	}
+}
+
+// A film whose source lists voice-over tabs keeps its «Сразу»: the voice-over
+// a film's file is named by (its translate) need not be a name of the tabs, so
+// the remembered one is matched among the files, and only when no file has it
+// is the person asked.
+func TestQuickFilmVoiceNotATabName(t *testing.T) {
+	e := newAppEnv(t)
+	ctx := context.Background()
+	prev := e.f.extra.Load()
+	h := func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/lite/alpha" && r.URL.Query().Get("href") == "" {
+			w.Write([]byte(`{"type":"movie","voice":[` +
+				`{"method":"link","url":"http://lampac.test:9118/lite/alpha?t=1","active":true,"name":"Вкладка A"},` +
+				`{"method":"link","url":"http://lampac.test:9118/lite/alpha?t=2","active":false,"name":"Вкладка B"}],"data":[` +
+				`{"method":"play","translate":"Дубляж (RU)","url":"http://cdn.example/v720/index.m3u8",` +
+				`"quality":{"720p":"http://cdn.example/v720/index.m3u8"},"headers":{"Referer":"https://player.example/"}}]}`))
+			return true
+		}
+		return prev != nil && (*prev)(w, r)
+	}
+	e.f.extra.Store(&h)
+	e.step(t, call("movie", 438631, "", ""))
+	ps := e.api.d.Progress
+	for voice, wantPlay := range map[string]bool{"Дубляж (RU)": true, "Озвучка, которой больше нет": false} {
 		if err := ps.Save(ctx, *mama, online.Entry{Kind: "movie", TMDBID: 438631, PositionMs: 30_000, DurationMs: 100_000,
 			Source: "alpha", Voice: voice, Title: "Альфа", Rating: "12+"}); err != nil {
 			t.Fatal(err)

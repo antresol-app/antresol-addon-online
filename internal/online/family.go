@@ -89,8 +89,9 @@ func (p *ProgressStore) Of(ctx context.Context, uids []string, kind string, tmdb
 // since, the newest first, at most limit (<= 0: all): one entry a title (the
 // newest of whoever watched it), as Continue offers it (after a finished
 // episode the next one; a finished movie is none), with UID the profile it is
-// of. Own records only; the snapshot is what the entry carries (no outside
-// call).
+// of. Own records only; a title whose newest row reached the library is
+// left out (the library's family view has it); the snapshot is what the entry
+// carries (no outside call).
 func (p *ProgressStore) Recent(ctx context.Context, uids []string, since time.Time, limit int) ([]Entry, error) {
 	marks, args := uidList(uids)
 	if len(args) == 0 {
@@ -113,6 +114,9 @@ func (p *ProgressStore) Recent(ctx context.Context, uids []string, since time.Ti
 			continue
 		}
 		seen[k] = true
+		if e.InLibrary {
+			continue
+		}
 		pe, err := p.pick(ctx, e)
 		if err != nil {
 			return nil, err
@@ -168,8 +172,9 @@ func (p *ProgressStore) AdoptFrom(ctx context.Context, to User, fromUID, kind st
 // TV»): to gets a record of its own, as of now, at posMs. The ref's context rc
 // (a ref of this title: Refs.Open of the play-ref's R) gives the source, the
 // voice-over and, for a series, the season and episode (the call's are used
-// where the ref has none); quality is the play-ref's. The title's snapshot is
-// what the title's other records carry. Nothing reaches the library's
+// where the ref has none); quality is the play-ref's. The title's snapshot
+// (TMDB data only: title, rating, year, poster) is the newest one any record
+// of the title carries, a Family's included; none when there is no record. Nothing reaches the library's
 // progress: the sender may be the Family, whose places are not a profile's
 // to write there.
 func (p *ProgressStore) AdoptPlace(ctx context.Context, to User, kind string, tmdbID, season, episode int, posMs int64,
