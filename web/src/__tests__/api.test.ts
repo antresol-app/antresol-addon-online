@@ -121,7 +121,7 @@ describe('the addon’s calls', () => {
     expect((await onlinePlay({ ref: 'f1', caps: { video: [], audio: [], containers: [], maxHeight: 1080 } as never })).sendRef).toBe('ref-1')
   })
 
-  it('«Вернуться к своей отметке» posts the title to progress/own and answers the place it went back to', async () => {
+  it('«Моя отметка» posts the title to progress/own and answers the place it went back to', async () => {
     const place = { kind: 'series', tmdbId: 7, season: 1, episode: 2, positionMs: 43_000, durationMs: 600_000, finished: false, source: 'a', voice: '', quality: '', updatedAt: '' }
     const seen = serve(() => json(place))
     expect(await restoreOwn('series', 7)).toEqual(place)

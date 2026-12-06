@@ -14,7 +14,7 @@ const ru = {
   // the episode guide's name of the kind of source
   kind: 'Онлайн',
   'online.audioBadge': 'Звук',
-  'online.backToOwn': 'Вернуться к своей отметке {place}',
+  'online.backToOwn': 'Моя отметка · {place}',
   'online.episode': 'Серия {n}',
   'online.episodeCode': 'С{season} Э{episode}',
   'online.episodeSubtitle': 'Сезон {season}, серия {episode}',
@@ -113,7 +113,7 @@ const en: Record<Key, string> = {
   'common.watchOnline': 'Watch Online',
   kind: 'Online',
   'online.audioBadge': 'Audio',
-  'online.backToOwn': 'Back to my mark {place}',
+  'online.backToOwn': 'My mark · {place}',
   'online.episode': 'Episode {n}',
   'online.episodeCode': 'S{season}, E{episode}',
   'online.episodeSubtitle': 'Season {season}, Episode {episode}',

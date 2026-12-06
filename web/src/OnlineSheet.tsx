@@ -7,7 +7,7 @@
 // go on to the next episode.
 //
 // Under a Family the place may be the Family's: «Продолжить с 1:05 · Семья»
-// plays it, and «Вернуться к своей отметке С1 Э2 0:43» (the profile's own
+// plays it, and «Моя отметка · С1 Э2 0:43» (the profile's own
 // mark, which the Family's watching wrote over) restores that mark and plays
 // from it.
 import { ApiError, clock, langBadge, languageName, ui, useUser } from '@antresol/addon-sdk'
@@ -276,7 +276,7 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
   const [episodeNo, setEpisodeNo] = useState(0)
   const [quality, setQuality] = useState('')
   const [offers, setOffers] = useState<Record<string, SourceOffer | null>>({})
-  // «Вернуться к своей отметке»: on its way, and what it said when it failed
+  // «Моя отметка»: on its way, and what it said when it failed
   const [ownBusy, setOwnBusy] = useState(false)
   const [ownProblem, setOwnProblem] = useState('')
   const alive = useRef(true)
@@ -469,7 +469,7 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
   const familyPlace = !replace && placeEntry && !placeEntry.finished && placeEntry.positionMs > 0 && placeEntry.viaFamily ? placeEntry : null
   const own = progress?.own ?? null
 
-  /** «Вернуться к своей отметке»: the mark is restored, then played from its place; one that was watched to the end only moves the picker on. */
+  /** «Моя отметка»: the mark is restored, then played from its place; one that was watched to the end only moves the picker on. */
   const backToOwn = async () => {
     if (ownBusy) return
     setOwnBusy(true)

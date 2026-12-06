@@ -61,7 +61,7 @@ export const onlineStop = (session: string, keepalive = false): Promise<void> =>
 export const onlineProgress = (kind: 'movie' | 'series', tmdbId: number, signal?: AbortSignal) =>
   api.get<OnlineProgress>(`progress${qs({ kind, tmdbId })}`, signal)
 /**
- * «Вернуться к своей отметке»: what a Family wrote over the profile's own place
+ * «Моя отметка»: what a Family wrote over the profile's own place
  * in this title goes back to it (the place it went back to). A 409 «Своего места
  * здесь нет» says there is nothing to go back to (not that the title is gone).
  * This is the addon's own rows only: a title that is in the library as well has

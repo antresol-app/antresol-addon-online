@@ -1,8 +1,8 @@
-// «Продолжить на TV» and «Вернуться к своей отметке» on the web:
+// «Продолжить на TV» and «Моя отметка» on the web:
 //   - the online player sends the title to a TV of the house once the server
 //     gave the play ref of what plays (`sendRef`); without it there is no button;
 //   - the picker, for a profile whose place a Family wrote over its own mark,
-//     offers «Продолжить с 1:05 · Семья» and «Вернуться к своей отметке С1 Э2 0:43».
+//     offers «Продолжить с 1:05 · Семья» and «Моя отметка · С1 Э2 0:43».
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -218,7 +218,7 @@ describe('«Продолжить на TV» in the online player', () => {
   })
 })
 
-// ---------- the picker: «Вернуться к своей отметке» ----------
+// ---------- the picker: «Моя отметка» ----------
 
 const src = { id: 'alpha', name: 'Alpha', quality: '1080p', ref: 'src-alpha' }
 const seasonOne = {
@@ -274,7 +274,7 @@ function renderSheet(kind: 'movie' | 'series' = 'series', replace = false) {
   return onClose
 }
 
-const OWN_BUTTON = { name: 'Вернуться к своей отметке С1 Э2 0:43' }
+const OWN_BUTTON = { name: 'Моя отметка · С1 Э2 0:43' }
 
 /** A button of the sheet once it can be pressed (the sheet disables «Смотреть» while it browses). */
 async function enabled(name: string | RegExp) {
@@ -308,7 +308,7 @@ describe('the picker under a Family', () => {
     expect(restoreOwn).not.toHaveBeenCalled()
   })
 
-  it('«Вернуться к своей отметке» restores it, then plays from 0:43 of its episode', async () => {
+  it('«Моя отметка» restores it, then plays from 0:43 of its episode', async () => {
     vi.mocked(restoreOwn).mockResolvedValue(entry({ episode: 2, positionMs: 43_000 }))
     const onClose = renderSheet()
     await userEvent.click(await screen.findByRole('button', OWN_BUTTON))
@@ -354,7 +354,7 @@ describe('the picker under a Family', () => {
     )
     vi.mocked(restoreOwn).mockResolvedValue(entry({ kind: 'movie', season: 0, episode: 0, positionMs: 43_000 }))
     renderSheet('movie')
-    await userEvent.click(await screen.findByRole('button', { name: 'Вернуться к своей отметке 0:43' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Моя отметка · 0:43' }))
     await waitFor(() => expect(restoreOwn).toHaveBeenCalledWith('movie', 77))
     await waitFor(() => expect(seen?.search).toBe('?s=0&e=0&t=43'))
   })
@@ -369,10 +369,10 @@ describe('the picker under a Family', () => {
       .mockResolvedValueOnce([src])
       .mockImplementation(() => new Promise((r) => setTimeout(() => r([src]), 30)))
     renderSheet()
-    await userEvent.click(await screen.findByRole('button', { name: 'Вернуться к своей отметке С1 Э2 просмотрено' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Моя отметка · С1 Э2 просмотрено' }))
     await waitFor(() => expect(onlineProgress).toHaveBeenCalledTimes(2))
     // the sheet read its place again: the own mark is spent, the finished E2 offers E3
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Вернуться к своей отметке/ })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Моя отметка/ })).not.toBeInTheDocument())
     expect(await screen.findByRole('radio', { name: /Серия 3/ })).toHaveAttribute('aria-checked', 'true')
     expect(seen?.pathname).toBe('/title/x')
   })
@@ -382,7 +382,7 @@ describe('the picker under a Family', () => {
     renderSheet()
     await userEvent.click(await screen.findByRole('button', OWN_BUTTON))
     expect(await screen.findByRole('alert')).toHaveTextContent('Своего места здесь нет')
-    expect(screen.queryByRole('button', { name: /Вернуться к своей отметке/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Моя отметка/ })).not.toBeInTheDocument()
     expect(seen?.pathname).toBe('/title/x')
     await userEvent.click(await enabled('Продолжить с 1:05 · Семья'))
     await waitFor(() => expect(seen?.pathname).toBe('/addons/online/play/series/77'))
@@ -409,7 +409,7 @@ describe('the picker under a Family', () => {
     })
     renderSheet()
     await enabled('Смотреть')
-    expect(screen.queryByRole('button', { name: /Вернуться к своей отметке/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Моя отметка/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Продолжить с/ })).not.toBeInTheDocument()
   })
 
@@ -417,7 +417,7 @@ describe('the picker under a Family', () => {
     vi.mocked(onlineProgress).mockResolvedValue({ entries: [entry({})], last: { source: 'alpha', voice: 'Дубляж', quality: '1080p', season: 1, episode: 3 } })
     renderSheet()
     await enabled('Смотреть')
-    expect(screen.queryByRole('button', { name: /Вернуться к своей отметке/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Моя отметка/ })).not.toBeInTheDocument()
   })
 
   it('«Продолжить с …» names the Family only for the place that is its: another episode is plain «Смотреть»', async () => {
@@ -432,14 +432,14 @@ describe('the picker under a Family', () => {
     vi.mocked(onlineSources).mockResolvedValue([])
     renderSheet()
     expect(await screen.findByRole('alert')).toHaveTextContent('Онлайн-источники ничего не нашли')
-    expect(screen.queryByRole('button', { name: /Вернуться к своей отметке/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Моя отметка/ })).not.toBeInTheDocument()
   })
 })
 
 describe('the strings', () => {
   it('have both languages, neutral', () => {
-    expect(translate('ru', 'online.backToOwn', { place: 'С1 Э2 0:43' })).toBe('Вернуться к своей отметке С1 Э2 0:43')
-    expect(translate('en', 'online.backToOwn', { place: 'S1, E2 0:43' })).toBe('Back to my mark S1, E2 0:43')
+    expect(translate('ru', 'online.backToOwn', { place: 'С1 Э2 0:43' })).toBe('Моя отметка · С1 Э2 0:43')
+    expect(translate('en', 'online.backToOwn', { place: 'S1, E2 0:43' })).toBe('My mark · S1, E2 0:43')
     expect(translate('ru', 'online.resumeFamily', { time: '1:05', family: 'Семья' })).toBe('Продолжить с 1:05 · Семья')
     expect(translate('en', 'online.resumeFamily', { time: '1:05', family: 'Family' })).toBe('Resume from 1:05 · Family')
     expect(translate('ru', 'online.ownWatched')).toBe('просмотрено')
