@@ -5,6 +5,7 @@
 package library
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -108,6 +109,20 @@ type Item struct {
 	Unlisted bool `json:"unlisted,omitempty"`
 }
 
+// metaLockData is the meta_json key of the lock (Item.Locked): true, or absent.
+const metaLockData = "lockdata"
+
+// Locked reports whether the item's local metadata is final: a movie whose
+// .nfo says so. Nothing automatic then brings it outside data.
+func (it Item) Locked() bool {
+	// the substring spares lists a decode of every unlocked movie's meta_json
+	if it.Kind != KindMovie || !strings.Contains(it.MetaJSON, metaLockData) {
+		return false
+	}
+	var m map[string]any
+	return json.Unmarshal([]byte(it.MetaJSON), &m) == nil && m[metaLockData] == true
+}
+
 // File is a row of the files table.
 type File struct {
 	ID         int64  `json:"id"`
@@ -117,6 +132,19 @@ type File struct {
 	Mtime      int64  `json:"mtime"`
 	DurationMs int64  `json:"duration_ms,omitempty"`
 	ProbeJSON  string `json:"probe_json,omitempty"`
+}
+
+// Length is the file's duration in milliseconds, from the stored one or
+// its probe; 0 while unknown.
+func (f File) Length() int64 {
+	if f.DurationMs > 0 {
+		return f.DurationMs
+	}
+	var p struct{ DurationMs int64 }
+	if f.ProbeJSON == "" || json.Unmarshal([]byte(f.ProbeJSON), &p) != nil {
+		return 0
+	}
+	return p.DurationMs
 }
 
 // FileInput describes a media file to attach to an item.
@@ -143,6 +171,10 @@ type MovieInput struct {
 	Genres        []string          // meta_json "genres" when it has none (nfo)
 	File          FileInput         // used when Files is empty
 	Files         []FileInput       // parts of one movie (cd1, cd2), in playback order
+	// Lock sets (true) or removes (false) the mark that the local metadata is
+	// final, kept as meta_json "lockdata" (Item.Locked); nil keeps the stored
+	// one.
+	Lock *bool
 }
 
 // EpisodeInput describes an episode together with its series. Series and
