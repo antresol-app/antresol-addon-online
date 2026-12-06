@@ -607,3 +607,100 @@ func TestImport_RemovesLeftoverAfterRecordedImport(t *testing.T) {
 		t.Fatalf("the leftover snapshot is still there: %v", err)
 	}
 }
+
+// TestDropProfilesExceptReleasesFamily: once a Family profile is gone, the
+// rows it carried to its members become theirs. A row with an own mark goes
+// back to the mark (its time too) and spends it; a row without stays as the
+// Family left it; a pointer of a title it wrote into goes; a mark with no
+// row is written back as an own row. A profile another Family still writes
+// to keeps its pointer there and its marks with no row.
+func TestDropProfilesExceptReleasesFamily(t *testing.T) {
+	ctx := context.Background()
+	d := openDB(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := d.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	row := func(uid, kind string, tmdb, s, e int, pos int64, fin int, ts, via string) {
+		exec(`INSERT INTO online_progress(user_uid,kind,tmdb_id,season,episode,position_ms,duration_ms,finished,updated_at,via_family,title)
+		  VALUES(?,?,?,?,?,?,100000,?,?,?,'Т')`, uid, kind, tmdb, s, e, pos, fin, ts, via)
+	}
+	mark := func(uid, kind string, tmdb, s, e int, pos int64, fin int, ts string) {
+		exec(`INSERT INTO online_progress_own(user_uid,kind,tmdb_id,season,episode,position_ms,duration_ms,finished,source,updated_at)
+		  VALUES(?,?,?,?,?,?,100000,?,'alpha',?)`, uid, kind, tmdb, s, e, pos, fin, ts)
+	}
+	last := func(uid, kind string, tmdb, s, e int, ts string) {
+		exec(`INSERT INTO online_progress_own_last(user_uid,kind,tmdb_id,season,episode,updated_at) VALUES(?,?,?,?,?,?)`, uid, kind, tmdb, s, e, ts)
+	}
+	const t1, t2, t3 = "2026-12-06T10:00:00.000000000Z", "2026-12-06T11:00:00.000000000Z", "2026-12-06T12:00:00.000000000Z"
+	// the gone Family's own row, and what it carried to Anna
+	row("u-fam", "movie", 7, 0, 0, 60_000, 0, t2, "")
+	row("u-anna", "movie", 7, 0, 0, 60_000, 0, t2, "u-fam") // marked: back to the mark
+	mark("u-anna", "movie", 7, 0, 0, 30_000, 0, t1)
+	row("u-anna", "movie", 8, 0, 0, 99_000, 1, t2, "u-fam") // no mark: stays
+	row("u-anna", "series", 5, 1, 2, 40_000, 0, t1, "")     // own row with its pointer
+	row("u-anna", "series", 5, 1, 3, 99_000, 1, t2, "u-fam")
+	mark("u-anna", "series", 5, 1, 2, 40_000, 0, t1)
+	last("u-anna", "series", 5, 1, 2, t1)
+	mark("u-anna", "movie", 9, 0, 0, 95_000, 1, t1) // a mark with no row
+	// Boris: carried rows of the gone Family and of a kept one
+	row("u-boris", "series", 5, 1, 3, 99_000, 1, t2, "u-fam")
+	row("u-boris", "series", 6, 1, 1, 10_000, 0, t3, "u-fam2")
+	row("u-boris", "series", 6, 1, 2, 10_000, 0, t2, "u-fam")
+	last("u-boris", "series", 6, 1, 1, t1)
+	mark("u-boris", "movie", 9, 0, 0, 50_000, 0, t1)
+
+	if _, err := DropProfilesExcept(ctx, d.DB, []string{"u-anna", "u-boris", "u-fam2"}); err != nil {
+		t.Fatal(err)
+	}
+	if c := count(t, d.DB, `SELECT count(*) FROM online_progress WHERE via_family='u-fam'`); c != 0 {
+		t.Fatalf("%d rows still carried by the gone Family", c)
+	}
+	var pos, fin int64
+	var src, ts string
+	get := func(uid, kind string, tmdb, s, e int) bool {
+		t.Helper()
+		err := d.QueryRow(`SELECT position_ms, finished, source, updated_at FROM online_progress
+		  WHERE user_uid=? AND kind=? AND tmdb_id=? AND season=? AND episode=?`, uid, kind, tmdb, s, e).Scan(&pos, &fin, &src, &ts)
+		return err == nil
+	}
+	if !get("u-anna", "movie", 7, 0, 0) || pos != 30_000 || src != "alpha" || ts != t1 {
+		t.Fatalf("anna movie 7: %d %q %s", pos, src, ts)
+	}
+	if !get("u-anna", "movie", 8, 0, 0) || pos != 99_000 || fin != 1 {
+		t.Fatalf("anna movie 8: %d %d", pos, fin)
+	}
+	if !get("u-anna", "series", 5, 1, 3) || pos != 99_000 {
+		t.Fatal("anna E3 went")
+	}
+	if !get("u-anna", "movie", 9, 0, 0) || pos != 95_000 || fin != 1 || ts != t1 {
+		t.Fatalf("anna's mark with no row: %d %d %s", pos, fin, ts)
+	}
+	if c := count(t, d.DB, `SELECT count(*) FROM online_progress_own WHERE user_uid='u-anna' AND tmdb_id IN (7, 9)`); c != 0 {
+		t.Fatal("anna's spent marks are still there")
+	}
+	if c := count(t, d.DB, `SELECT count(*) FROM online_progress_own_last WHERE user_uid='u-anna'`); c != 0 {
+		t.Fatal("anna's stale pointer is still there")
+	}
+	if c := count(t, d.DB, `SELECT count(*) FROM online_progress_own WHERE user_uid='u-anna' AND tmdb_id=5`); c != 1 {
+		t.Fatal("anna's mark of her own row went")
+	}
+	// Boris: released, but the kept Family still writes to him
+	if c := count(t, d.DB, `SELECT count(*) FROM online_progress WHERE user_uid='u-boris' AND via_family=''`); c != 2 {
+		t.Fatalf("boris: %d own rows, want 2", c)
+	}
+	if c := count(t, d.DB, `SELECT count(*) FROM online_progress WHERE user_uid='u-boris' AND via_family='u-fam2'`); c != 1 {
+		t.Fatal("boris: the kept Family's row changed")
+	}
+	if c := count(t, d.DB, `SELECT count(*) FROM online_progress_own_last WHERE user_uid='u-boris'`); c != 1 {
+		t.Fatal("boris: the pointer of a title the kept Family writes to went")
+	}
+	if get("u-boris", "movie", 9, 0, 0) {
+		t.Fatal("boris: a mark with no row was written back though another Family writes to him")
+	}
+	if c := count(t, d.DB, `SELECT count(*) FROM online_progress WHERE user_uid='u-fam'`); c != 0 {
+		t.Fatal("the gone Family's own row is still there")
+	}
+}

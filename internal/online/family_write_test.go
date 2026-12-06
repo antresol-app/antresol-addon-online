@@ -446,3 +446,21 @@ func TestAdoptModesUnderFamily(t *testing.T) {
 		t.Fatalf("anna %+v", r)
 	}
 }
+
+// A profile that is not a Family is kept with its empty list (the cache
+// holds the empty answer, not "nothing cached").
+func TestTargetsCacheKeepsEmpty(t *testing.T) {
+	e := newFanEnv(t)
+	ctx := context.Background()
+	if ms := e.ps.targets(ctx, boris); len(ms) != 0 {
+		t.Fatalf("%+v", ms)
+	}
+	ms, ok := e.ps.fam.get(ctx, boris.ID)
+	if !ok || ms == nil || len(ms) != 0 {
+		t.Fatalf("cached %+v %v", ms, ok)
+	}
+	e.ps.targets(ctx, boris)
+	if n := e.core.Calls(); n != 1 {
+		t.Fatalf("%d calls", n)
+	}
+}
