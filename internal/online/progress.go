@@ -144,6 +144,8 @@ type ProgressStore struct {
 	mirrored *ttlCache[mirrorKey, int64]
 	// fam: the write targets of a profile (by id), on the store's clock
 	fam *ttlCache[int64, []addonkit.User]
+	// names: the profiles' names by uid (one entry, read-only once stored)
+	names *ttlCache[struct{}, map[string]string]
 }
 
 type epsKey struct {
@@ -172,6 +174,8 @@ func (p *ProgressStore) caches() {
 		p.mirrored = newTTLCache[mirrorKey, int64](5000, episodesTTL)
 		p.fam = newTTLCache[int64, []addonkit.User](1000, targetsTTL)
 		p.fam.now = p.now
+		p.names = newTTLCache[struct{}, map[string]string](1, namesTTL)
+		p.names.now = p.now
 	})
 }
 

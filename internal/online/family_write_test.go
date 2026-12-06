@@ -416,6 +416,42 @@ func TestNonFamilyWriterNoRepeatCall(t *testing.T) {
 	}
 }
 
+// The Family's name on a carried row is read from GET /users once in a while,
+// not on every Get; a failing list is not kept.
+func TestFamilyNamesAreCached(t *testing.T) {
+	e := newFanEnv(t)
+	ctx := context.Background()
+	e.core.AddMovie(7)
+	e.saveAs(t, family, Entry{Kind: "movie", TMDBID: 7, PositionMs: 50_000, DurationMs: 100_000, Title: "Фильм"})
+	before := e.core.ProfileCalls()
+	for i := 0; i < 3; i++ {
+		got, _, err := e.ps.Get(ctx, anna, "movie", 7)
+		if err != nil || len(got) != 1 || got[0].ViaFamily != "Семья" {
+			t.Fatalf("Get %d: %+v %v", i, got, err)
+		}
+	}
+	if n := e.core.ProfileCalls() - before; n != 1 {
+		t.Fatalf("%d profile lists for 3 reads, want 1", n)
+	}
+	e.now = e.now.Add(namesTTL + time.Second)
+	if got, _, _ := e.ps.Get(ctx, anna, "movie", 7); len(got) != 1 || got[0].ViaFamily != "Семья" {
+		t.Fatalf("after the TTL: %+v", got)
+	}
+	if n := e.core.ProfileCalls() - before; n != 2 {
+		t.Fatalf("%d profile lists after the TTL, want 2", n)
+	}
+	// a failing list gives no name and is asked again at the next read
+	e.now = e.now.Add(namesTTL + time.Second)
+	e.core.UsersFail = errors.New("core down")
+	if got, _, _ := e.ps.Get(ctx, anna, "movie", 7); len(got) != 1 || got[0].ViaFamily != "" {
+		t.Fatalf("failing list: %+v", got)
+	}
+	e.core.UsersFail = nil
+	if got, _, _ := e.ps.Get(ctx, anna, "movie", 7); len(got) != 1 || got[0].ViaFamily != "Семья" {
+		t.Fatalf("after the failure: %+v", got)
+	}
+}
+
 // Taking a place over (family.adopt) never reaches the library's progress,
 // from a profile (AdoptFrom) or from a TV (AdoptPlace); under the Family both
 // are carried to the members, who are not mirrored.

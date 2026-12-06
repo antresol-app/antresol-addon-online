@@ -123,7 +123,10 @@ func (a *API) ownMark(ctx context.Context, u online.User, kind string, id int) (
 }
 
 // viaFamily is the name of the Family whose watching wrote the newest of
-// entries (nil: the profile's own, or the Family has no name any more).
+// entries (nil: the profile's own, or the Family has no name any more, or the
+// profile list did not answer). Null does not prove the place is the profile's
+// own: a client must offer «Моя отметка» by own (a mark to go back to), never
+// hide it because viaFamily is null.
 func viaFamily(entries []online.Entry) *string {
 	if len(entries) == 0 || entries[0].ViaFamily == "" {
 		return nil

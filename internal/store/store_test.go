@@ -453,6 +453,9 @@ func pkOf(t *testing.T, d *sql.DB, table string) []string {
 		}
 		pk = append(pk, n)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	return pk
 }
 
@@ -487,8 +490,13 @@ func TestMigrations_0005OwnMarks(t *testing.T) {
 		var out []string
 		for rows.Next() {
 			var n string
-			rows.Scan(&n)
+			if err := rows.Scan(&n); err != nil {
+				t.Fatal(err)
+			}
 			out = append(out, n)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
 		}
 		return out
 	}

@@ -466,8 +466,11 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
   // is, so it names no saved place).
   const placeNow = lv?.level === 'episodes' ? { s: season, e: episodeNo } : { s: 0, e: 0 }
   const placeEntry = entryOf(entries, placeNow.s, placeNow.e)
-  const familyPlace = !replace && placeEntry && !placeEntry.finished && placeEntry.positionMs > 0 && placeEntry.viaFamily ? placeEntry : null
+  const familyName = placeEntry?.viaFamily ?? ''
+  const familyPlace = !replace && placeEntry && !placeEntry.finished && placeEntry.positionMs > 0 && familyName ? placeEntry : null
   const own = progress?.own ?? null
+  // a failed «Моя отметка» is about the place it was tried at: another source or episode forgets it
+  useEffect(() => setOwnProblem(''), [source, season, episodeNo])
 
   /** «Моя отметка»: the mark is restored, then played from its place; one that was watched to the end only moves the picker on. */
   const backToOwn = async () => {
@@ -680,7 +683,7 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
       onCancel={onClose}
       actions={[
         {
-          label: familyPlace ? t('online.resumeFamily', { time: clock(familyPlace.positionMs / 1000), family: familyPlace.viaFamily! }) : t('common.watch'),
+          label: familyPlace ? t('online.resumeFamily', { time: clock(familyPlace.positionMs / 1000), family: familyName }) : t('common.watch'),
           kind: 'primary',
           disabled: !canWatch || browse.status !== 'ready',
           run: watch,

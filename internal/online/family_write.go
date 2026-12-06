@@ -49,6 +49,12 @@ type WriteTargets interface {
 // left a Family gets its writes for at most that long.
 const targetsTTL = 60 * time.Second
 
+// namesTTL is how long the profiles' names (for ViaFamily) are kept: a
+// renamed Family shows its new name after at most that long, and a read
+// that holds a carried row (every picker) does not list the profiles
+// again each time.
+const namesTTL = 30 * time.Second
+
 // ErrNotFound: the profile has no own place in the title to go back to.
 var ErrNotFound = errors.New("Своего места здесь нет")
 
@@ -326,8 +332,10 @@ func (p *ProgressStore) OwnFor(ctx context.Context, u User, kind string, tmdbID 
 // tombstone against the Family's writes, so a late report of the Family
 // does not write it back); a mark whose row is gone writes the row back.
 // The marks and the series pointer are spent. Nothing reaches the
-// library's progress. Returns the row of the place (the movie, the
-// series' own last episode). ErrNotFound when there is no mark (for a
+// library's progress now: the restored rows are the profile's own watching
+// as of now (in_library 0), so the next SeedLibrary after a library scan
+// puts them there, which the contract allows (a profile's own place).
+// Returns the row of the place (the movie, the series' own last episode). ErrNotFound when there is no mark (for a
 // series: no own last episode).
 func (p *ProgressStore) RestoreOwn(ctx context.Context, u User, kind string, tmdbID int) (Entry, error) {
 	if u.UID == "" {
@@ -403,7 +411,8 @@ func (p *ProgressStore) RestoreOwn(ctx context.Context, u User, kind string, tmd
 				  WHERE excluded.cleared_at > online_family_cleared.cleared_at`, append(args, now)...)
 			}
 		case marked:
-			// the row is gone: written back with the title's newest snapshot
+			// the row is gone: written back with the title's newest snapshot,
+			// of any profile's row (TMDB data only: title, rating, year, poster)
 			_, err = tx.ExecContext(ctx, `INSERT INTO online_progress(user_uid,kind,tmdb_id,season,episode,position_ms,duration_ms,finished,
 			  source,voice,quality,updated_at,title,rating,year,poster)
 			  SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,
@@ -437,7 +446,8 @@ func (p *ProgressStore) RestoreOwn(ctx context.Context, u User, kind string, tmd
 }
 
 // familyNames puts the name of the Family that carried each entry in it
-// (ViaFamily). A failing profile list is logged: the names stay empty.
+// (ViaFamily), the profiles' names kept namesTTL. A failing profile list is
+// logged and not kept: the names stay empty.
 func (p *ProgressStore) familyNames(ctx context.Context, es []Entry) {
 	carried := false
 	for _, e := range es {
@@ -446,16 +456,21 @@ func (p *ProgressStore) familyNames(ctx context.Context, es []Entry) {
 	if !carried || p.Users == nil {
 		return
 	}
-	us, err := p.Users.Users(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			log.Printf("online progress: profiles: %v", err)
+	p.caches()
+	names, ok := p.names.get(ctx, struct{}{})
+	if !ok {
+		us, err := p.Users.Users(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("online progress: profiles: %v", err)
+			}
+			return
 		}
-		return
-	}
-	names := map[string]string{}
-	for _, u := range us {
-		names[u.UID] = u.Name
+		names = make(map[string]string, len(us))
+		for _, u := range us {
+			names[u.UID] = u.Name
+		}
+		p.names.put(struct{}{}, names)
 	}
 	for i, e := range es {
 		if e.ViaFamilyUID != "" {

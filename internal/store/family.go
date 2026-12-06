@@ -22,7 +22,10 @@ const (
 // (nothing is left to restore them from) are written back as its own rows,
 // with its pointers to them dropped; not for a profile another Family wrote
 // to as well (the addon does not know the Families: one that still carries
-// rows to it may be its Family too).
+// rows to it may be its Family too). Another divergence from the core: it takes
+// the members from the Family's memberships, the addon only the profiles that
+// had a row the Family carried; with no «unwatched» here, a mark without a row
+// hardly arises for the rest.
 func releaseFamily(ctx context.Context, tx *sql.Tx, familyUID string) error {
 	// the profiles it carried rows to, and of those the ones no other
 	// Family carries any to
@@ -72,7 +75,8 @@ func releaseFamily(ctx context.Context, tx *sql.Tx, familyUID string) error {
 			for _, q := range []string{
 				// its pointer of the title goes
 				`DELETE FROM online_progress_own_last WHERE user_uid=?1 AND kind=?2 AND tmdb_id=?3`,
-				// the mark becomes its own row, with the title's newest snapshot
+				// the mark becomes its own row, with the title's newest snapshot,
+				// of any profile's row (TMDB data only: title, rating, year, poster)
 				`INSERT INTO online_progress(user_uid,kind,tmdb_id,season,episode,position_ms,duration_ms,finished,source,voice,quality,updated_at,
 				   title,rating,year,poster)
 				 SELECT o.user_uid, o.kind, o.tmdb_id, o.season, o.episode, o.position_ms, o.duration_ms, o.finished, o.source, o.voice, o.quality,

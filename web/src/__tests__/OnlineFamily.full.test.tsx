@@ -388,6 +388,15 @@ describe('the picker under a Family', () => {
     await waitFor(() => expect(seen?.pathname).toBe('/addons/online/play/series/77'))
   })
 
+  it('the failure is gone when another episode is chosen', async () => {
+    vi.mocked(restoreOwn).mockRejectedValue(new ApiError(503, 'Сервер недоступен'))
+    renderSheet()
+    await userEvent.click(await screen.findByRole('button', OWN_BUTTON))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Сервер недоступен')
+    await userEvent.click(screen.getByRole('radio', { name: /Серия 1/ }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+  })
+
   it('another failure says why and leaves the button to try again', async () => {
     vi.mocked(restoreOwn).mockRejectedValueOnce(new ApiError(503, 'Сервер недоступен')).mockResolvedValue(entry({ episode: 2, positionMs: 43_000 }))
     renderSheet()

@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config'
 // helpers, so they run on a core checkout: ANTRESOL_CORE = the tag the
 // manifest's minCore names, with `npm ci` done in its web/ (as `make web` also
 // needs). `make test-web` passes it on.
-//   ANTRESOL_CORE=~/GIT/antresol npm test
+//   ANTRESOL_CORE=<core checkout> npm test
 const core = process.env.ANTRESOL_CORE ? resolve(process.env.ANTRESOL_CORE) : ''
 const coreWeb = join(core, 'web')
 if (!core || !existsSync(join(coreWeb, 'src/addons/sdk.ts')) || !existsSync(join(coreWeb, 'node_modules/react'))) {

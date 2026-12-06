@@ -131,8 +131,10 @@ func migrate(d *sql.DB, fsys fs.FS, dir string) error {
 // uids (a deleted profile: the server's GET /users no longer lists it), and
 // its own marks, series pointers and tombstones, and returns how many
 // online_progress rows went. The rows a deleted Family carried to its
-// members become theirs (releaseFamily). An empty uids drops nothing: a server always has a
-// profile, so an empty list is a bad answer, not "everyone is gone".
+// members become theirs (releaseFamily), for good: their via_family tags go,
+// so a partial list that misses a live Family would release it. An empty uids
+// drops nothing: a server always has a profile, so an empty list is a bad
+// answer, not "everyone is gone".
 func DropProfilesExcept(ctx context.Context, d *sql.DB, uids []string) (int, error) {
 	if len(uids) == 0 {
 		return 0, nil

@@ -32,8 +32,10 @@ type Core struct {
 	NotVideo map[int64]bool
 	Saves    []addonkit.ProgressSave
 	Fail     error
-	// UsersFail, when set, is the error of Users.
-	UsersFail error
+	// UsersFail, when set, is the error of Users, and UsersCalls counts
+	// its calls.
+	UsersFail  error
+	UsersCalls int
 	// Families are the write targets of each Family profile (by id) that
 	// FamilyWriteTargets answers; any other profile has none.
 	// TargetsFail, when set, is the error of FamilyWriteTargets, and
@@ -259,6 +261,7 @@ func (c *Core) Get(userID, itemID int64) (addonkit.ProgressEntry, bool) {
 func (c *Core) Users(context.Context) ([]addonkit.User, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.UsersCalls++
 	if c.UsersFail != nil {
 		return nil, c.UsersFail
 	}
@@ -293,6 +296,13 @@ func (c *Core) Calls() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.TargetsCalls
+}
+
+// ProfileCalls is how many times Users was called.
+func (c *Core) ProfileCalls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.UsersCalls
 }
 
 // SetSources sets the sources of tracked title id (any kinds).

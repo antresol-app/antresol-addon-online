@@ -191,7 +191,9 @@ type appPlace struct {
 // appOwnAnswer is the answer of GET /api/app/own. Own is the member's own
 // place to go back to (null: none, or nothing a Family changed), Current its
 // place now (the newest of the title) and ViaFamily the name of the Family
-// whose watching wrote it (null: the profile's own).
+// whose watching wrote it (null: the profile's own, or the name is not known:
+// the profile list did not answer or the Family is gone, so a client decides
+// «Моя отметка» by Own, not by ViaFamily).
 type appOwnAnswer struct {
 	Own       *appPlace `json:"own"`
 	ViaFamily *string   `json:"viaFamily"`
