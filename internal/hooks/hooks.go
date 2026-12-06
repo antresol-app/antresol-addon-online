@@ -2,9 +2,10 @@
 // library scan's seeding of online positions and the clean-up of deleted
 // profiles (library.afterScan), «Продолжить» on Home (home.continue), the
 // tracking scanner of kind online (tracking.scan:online), the profiles'
-// online watch states (tracking.watched) and the «ТВ» titles outside the
+// online watch states (tracking.watched), the «ТВ» titles outside the
 // library (channels.ready, channels.candidates, channels.resolve,
-// channels.release).
+// channels.release) and the Family's places (family.of, family.adopt,
+// family.recent).
 package hooks
 
 import (
@@ -29,7 +30,8 @@ import (
 
 // Names are the hooks Register answers (the manifest declares them).
 var Names = []string{"library.afterScan", "home.continue", "tracking.scan:online", "tracking.watched",
-	"channels.ready", "channels.candidates", "channels.resolve", "channels.release", "helpers.status"}
+	"channels.ready", "channels.candidates", "channels.resolve", "channels.release", "helpers.status",
+	"family.of", "family.adopt", "family.recent"}
 
 // Channels are the «ТВ» titles outside the library (*online.ChannelExtras).
 type Channels interface {
@@ -62,7 +64,14 @@ type Deps struct {
 	// Helpers answers helpers.status: Lampac as the addon uses it
 	// (*boot.Booted.HelpersStatus; nil: 204).
 	Helpers func(ctx context.Context) addonkit.HelpersStatus
-	Log     *slog.Logger
+	// Refs opens the signed refs of a TV's family.adopt (the service's;
+	// without it that adoption fails).
+	Refs *online.Refs
+	// Gate is the kid and rating gate of family.adopt's title
+	// (*online.Service.Gate; without it every adoption fails: no place is
+	// taken unchecked).
+	Gate Gate
+	Log  *slog.Logger
 }
 
 // Register answers the hooks (Names) on m.
@@ -77,6 +86,9 @@ func Register(m *addonkit.HookMux, d Deps) {
 	m.Handle("channels.resolve", h.channelsResolve)
 	m.Handle("channels.release", h.channelsRelease)
 	m.Handle("helpers.status", h.helpersStatus)
+	m.Handle("family.of", h.familyOf)
+	m.Handle("family.adopt", h.familyAdopt)
+	m.Handle("family.recent", h.familyRecent)
 }
 
 // helpersStatus answers helpers.status (contract: «helpers.status»).

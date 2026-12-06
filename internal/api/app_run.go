@@ -108,7 +108,7 @@ func (a *API) appRun(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, u := r.Context(), userOf(r)
 	switch {
-	case ref != nil && ref.K == refPlay:
+	case ref != nil && ref.K == online.RefPlay:
 	case ref != nil: // a step's row is not a play
 		writeErr(w, r, http.StatusBadRequest, msgBadRequest)
 		return
@@ -154,11 +154,11 @@ func (a *API) appRun(w http.ResponseWriter, r *http.Request) {
 	st.body["progress"] = map[string]any{"path": "x/app/progress", "every": progressEvery}
 	// the ref that plays this very stream again (a stale link, another quality
 	// with `quality`): the file, the quality it plays in and the episode after it
-	again := appRef{K: refPlay, R: ref.R, Q: ref.Q, NS: ref.NS, NE: ref.NE, L: ref.L}
-	if q := st.res.Quality; q != "" && len(q) <= maxQualityName {
+	again := online.PlayRef{K: online.RefPlay, R: ref.R, Q: ref.Q, NS: ref.NS, NE: ref.NE, L: ref.L}
+	if q := st.res.Quality; q != "" && len(q) <= online.MaxQualityName {
 		again.Q = q
 	}
-	st.body["ref"] = again.encode()
+	st.body["ref"] = again.Encode()
 	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"play": st.body})
 }
 
@@ -173,7 +173,7 @@ func softErr(err error) bool {
 // and episode plays that episode in the remembered source and voice; else a
 // series goes on at the remembered episode, or the next one when that was
 // watched to the end.
-func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref appRef, pick bool, err error) {
+func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref online.PlayRef, pick bool, err error) {
 	svc := a.d.Online
 	mem := a.memory(ctx, u, in.Kind, in.TMDBID)
 	last := mem.last
@@ -210,6 +210,11 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref appR
 					}
 					continue
 				}
+			} else if len(lv.Voices) > 0 {
+				// the source lists voice-overs and the remembered one is not
+				// among them (a place another profile's was adopted: its voice
+				// may be gone): the person picks, no other is played unasked
+				return ref, true, nil
 			}
 		}
 		if lv.Level == "seasons" {
@@ -243,7 +248,7 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref appR
 		if e.Unsupported {
 			return ref, true, nil
 		}
-		ref = appRef{K: refPlay, R: e.Ref, Q: askedQuality(last.Quality, e.Qualities)}
+		ref = online.PlayRef{K: online.RefPlay, R: e.Ref, Q: askedQuality(last.Quality, e.Qualities)}
 		if idx+1 < len(lv.Episodes) {
 			ref.NS, ref.NE = lv.Episodes[idx+1].Season, lv.Episodes[idx+1].Episode
 		} else {
@@ -251,24 +256,25 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref appR
 		}
 		return ref, false, nil
 	case "movie":
-		idx := -1
+		idx, voiced, matched := -1, false, false
 		for i, f := range lv.Files {
 			if f.Unsupported {
 				continue
 			}
+			voiced = voiced || fileVoice(f) != ""
 			if last.Voice != "" && fileVoice(f) == last.Voice {
-				idx = i
+				idx, matched = i, true
 				break
 			}
 			if idx < 0 {
 				idx = i
 			}
 		}
-		if idx < 0 {
-			return ref, true, nil
+		if idx < 0 || (last.Voice != "" && voiced && !matched) {
+			return ref, true, nil // none to play, or the remembered voice-over is gone: the person picks
 		}
 		f := lv.Files[idx]
-		return appRef{K: refPlay, R: f.Ref, Q: askedQuality(last.Quality, f.Qualities)}, false, nil
+		return online.PlayRef{K: online.RefPlay, R: f.Ref, Q: askedQuality(last.Quality, f.Qualities)}, false, nil
 	}
 	return ref, true, nil
 }

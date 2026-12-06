@@ -71,6 +71,8 @@ func watched(positionMs, durationMs int64) bool {
 // plain hints a client matches against a fresh source list, never refs,
 // so a stored entry can only lead to picking again, never to another item.
 type Entry struct {
+	// UID is the profile the row is of (filled by every read).
+	UID        string    `json:"-"`
 	Kind       string    `json:"kind"` // "movie" | "series"
 	TMDBID     int       `json:"tmdbId"`
 	Season     int       `json:"season"`  // 0 for a movie
@@ -233,6 +235,19 @@ func b2i(b bool) int {
 // (a played save). A failing mirror is logged, not returned: the online
 // position is stored and the next save mirrors again.
 func (p *ProgressStore) Save(ctx context.Context, u User, e Entry) error {
+	return p.save(ctx, u, e, mirrorPlayed)
+}
+
+// How a save reaches the library's progress.
+type mirrorMode int
+
+const (
+	mirrorPlayed mirrorMode = iota // the position, and its time counts as played
+	mirrorPlace                    // the position only: a place taken over was not watched
+	mirrorNone                     // not at all
+)
+
+func (p *ProgressStore) save(ctx context.Context, u User, e Entry, mode mirrorMode) error {
 	if u.UID == "" {
 		return ErrNoProfile
 	}
@@ -263,7 +278,7 @@ func (p *ProgressStore) Save(ctx context.Context, u User, e Entry) error {
 	if n, err := res.RowsAffected(); err == nil && n == 0 {
 		return nil // a stale save: the stored entry is newer
 	}
-	if p.Lib == nil || p.Progress == nil {
+	if p.Lib == nil || p.Progress == nil || mode == mirrorNone {
 		return nil
 	}
 	p.caches()
@@ -279,7 +294,7 @@ func (p *ProgressStore) Save(ctx context.Context, u User, e Entry) error {
 	id, ok, err := p.mirrorItem(ctx, u.ID, e)
 	if err == nil && ok {
 		err = p.Progress.SaveProgress(ctx, addonkit.ProgressSave{UserID: u.ID, ItemID: id, PositionMs: e.PositionMs,
-			DurationMs: e.DurationMs, At: at, Played: true})
+			DurationMs: e.DurationMs, At: at, Played: mode == mirrorPlayed})
 		if err == nil {
 			err = p.markInLibrary(ctx, u.UID, e, at)
 		}
@@ -389,14 +404,14 @@ func (p *ProgressStore) local(ctx context.Context, userID, id int64) (addonkit.P
 	return l, ok, nil
 }
 
-const selectOnline = `SELECT kind, tmdb_id, season, episode, position_ms, duration_ms, finished, source, voice, quality, updated_at,
+const selectOnline = `SELECT user_uid, kind, tmdb_id, season, episode, position_ms, duration_ms, finished, source, voice, quality, updated_at,
   title, rating, year, poster, next_season, next_episode, last_listed, in_library FROM online_progress o `
 
 func scanOnline(rows *sql.Rows) (Entry, error) {
 	var e Entry
 	var fin, last, inLib int
 	var ts string
-	if err := rows.Scan(&e.Kind, &e.TMDBID, &e.Season, &e.Episode, &e.PositionMs, &e.DurationMs, &fin, &e.Source, &e.Voice, &e.Quality, &ts,
+	if err := rows.Scan(&e.UID, &e.Kind, &e.TMDBID, &e.Season, &e.Episode, &e.PositionMs, &e.DurationMs, &fin, &e.Source, &e.Voice, &e.Quality, &ts,
 		&e.Title, &e.Rating, &e.Year, &e.Poster, &e.NextSeason, &e.NextEpisode, &last, &inLib); err != nil {
 		return e, err
 	}
@@ -522,7 +537,7 @@ func (p *ProgressStore) Continue(ctx context.Context, u User, limit int) ([]Entr
 			continue // the library's «Продолжить» shows it
 		}
 		if e.Finished {
-			if e, err = p.next(ctx, u.UID, e); err != nil {
+			if e, err = p.next(ctx, u.UID, e, false); err != nil {
 				return nil, err
 			}
 		}
@@ -535,8 +550,10 @@ func (p *ProgressStore) Continue(ctx context.Context, u User, limit int) ([]Entr
 }
 
 // next is the episode after the finished entry e, with its own progress
-// when it was started (from the beginning when it was finished too).
-func (p *ProgressStore) next(ctx context.Context, uid string, e Entry) (Entry, error) {
+// when it was started (from the beginning when it was finished too); with
+// ownOnly the progress is read from the profile's own records only (not the
+// rows a Family's watching carried to it).
+func (p *ProgressStore) next(ctx context.Context, uid string, e Entry, ownOnly bool) (Entry, error) {
 	s, n := e.Season, e.Episode+1
 	if e.NextEpisode > 0 {
 		s, n = e.NextSeason, e.NextEpisode
@@ -544,7 +561,11 @@ func (p *ProgressStore) next(ctx context.Context, uid string, e Entry) (Entry, e
 	out := e
 	out.Season, out.Episode, out.PositionMs, out.DurationMs, out.Finished, out.Next = s, n, 0, 0, false, true
 	out.NextSeason, out.NextEpisode, out.LastListed = 0, 0, false
-	had, err := p.query(ctx, `WHERE user_uid=? AND kind=? AND tmdb_id=? AND season=? AND episode=?`, uid, e.Kind, e.TMDBID, s, n)
+	own := ""
+	if ownOnly {
+		own = " AND via_family=''"
+	}
+	had, err := p.query(ctx, `WHERE user_uid=? AND kind=? AND tmdb_id=? AND season=? AND episode=?`+own, uid, e.Kind, e.TMDBID, s, n)
 	if err != nil {
 		return e, err
 	}

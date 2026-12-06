@@ -35,6 +35,9 @@ func init() {
 		"Сезон %d, серия %d": "Season %d, Episode %d",
 		"Спецвыпуск %d":      "Special %d",
 		"Неверная ссылка":    "Invalid link",
+		// «Продолжить отсюда» and «Продолжить на TV» (family.adopt)
+		"Нет места, с которого можно продолжить": "There is nothing to continue from",
+		"Это место уже изменилось":               "That place has changed",
 		// the routes (internal/api) and the start (main)
 		"Расширение запускается":    "The addon is starting",
 		"Расширение не готово":      "The addon is not ready",

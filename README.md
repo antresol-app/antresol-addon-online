@@ -109,7 +109,12 @@ added to it too.
 `tracking.watched` and the four `channels.*` hooks (`ready`, `candidates`,
 `resolve`, `release`), and `helpers.status` (Lampac as the addon uses it,
 for the server's «Состояние» page: where its address comes from, and the
-outcome of its own last call, or a 10 s probe when that is stale).
+outcome of its own last call, or a 10 s probe when that is stale),
+and the Family's `family.of`, `family.recent` and `family.adopt` (where
+the profiles the server names stopped in a title, their recent titles, and
+a profile taking a place over from another or from a TV; they read a
+profile's own records only, and the one play-ref of the app protocol is
+what a TV sends).
 Permissions: `library.read`, `metadata`, `images`,
 `users.read`, `tracking`, `progress`.
 

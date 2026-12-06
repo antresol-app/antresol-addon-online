@@ -589,7 +589,7 @@ func TestApp_Run_AnswerRef(t *testing.T) {
 		t.Fatalf("play: %d %s", w.Code, w.Body)
 	}
 	again, ok := parseRef(first.Play.Ref)
-	if !ok || again == nil || again.K != refPlay || again.R != asked.R || again.Q != "720p" {
+	if !ok || again == nil || again.K != online.RefPlay || again.R != asked.R || again.Q != "720p" {
 		t.Fatalf("the answer's ref: %+v %v", again, ok)
 	}
 	// the ref alone plays the same stream (a new session; the link went stale)
@@ -614,7 +614,7 @@ func TestApp_Run_AnswerRef(t *testing.T) {
 		t.Fatalf("its ref: %+v vs %q", got, odd.Play.Quality.Current)
 	}
 	// a name of a sane length only
-	if w := e.post("/run", call("movie", 438631, first.Play.Ref, `,"quality":"`+strings.Repeat("q", maxQualityName+1)+`"`), admin); w.Code != 400 {
+	if w := e.post("/run", call("movie", 438631, first.Play.Ref, `,"quality":"`+strings.Repeat("q", online.MaxQualityName+1)+`"`), admin); w.Code != 400 {
 		t.Fatalf("a long quality: %d %s", w.Code, w.Body)
 	}
 	// a quick run's answer: its ref plays on without «quick»
@@ -822,8 +822,8 @@ func TestApp_Run_FileGone(t *testing.T) {
 }
 
 func TestParseRef(t *testing.T) {
-	good := appRef{K: refFile, R: "x.y", Qs: []string{"1080p", "720p"}, NS: 1, NE: 2, L: true}
-	if got, ok := parseRef(good.encode()); !ok || got == nil || got.R != "x.y" || len(got.Qs) != 2 || got.NS != 1 || !got.L {
+	good := online.PlayRef{K: online.RefFile, R: "x.y", Qs: []string{"1080p", "720p"}, NS: 1, NE: 2, L: true}
+	if got, ok := parseRef(good.Encode()); !ok || got == nil || got.R != "x.y" || len(got.Qs) != 2 || got.NS != 1 || !got.L {
 		t.Fatalf("round trip: %+v %v", got, ok)
 	}
 	if got, ok := parseRef(""); !ok || got != nil {
@@ -832,13 +832,13 @@ func TestParseRef(t *testing.T) {
 	for name, ref := range map[string]string{
 		"not base64":     "!!",
 		"not JSON":       "bm9wZQ",
-		"no ref":         appRef{K: refPlay}.encode(),
-		"unknown kind":   appRef{K: "x", R: "r"}.encode(),
-		"long quality":   appRef{K: refPlay, R: "r", Q: strings.Repeat("q", 101)}.encode(),
-		"many qualities": appRef{K: refFile, R: "r", Qs: make([]string, 21)}.encode(),
-		"long one":       appRef{K: refFile, R: "r", Qs: []string{strings.Repeat("q", 101)}}.encode(),
-		"negative":       appRef{K: refPlay, R: "r", NS: -1}.encode(),
-		"huge":           strings.Repeat("A", maxAppRef+1),
+		"no ref":         online.PlayRef{K: online.RefPlay}.Encode(),
+		"unknown kind":   online.PlayRef{K: "x", R: "r"}.Encode(),
+		"long quality":   online.PlayRef{K: online.RefPlay, R: "r", Q: strings.Repeat("q", 101)}.Encode(),
+		"many qualities": online.PlayRef{K: online.RefFile, R: "r", Qs: make([]string, 21)}.Encode(),
+		"long one":       online.PlayRef{K: online.RefFile, R: "r", Qs: []string{strings.Repeat("q", 101)}}.Encode(),
+		"negative":       online.PlayRef{K: online.RefPlay, R: "r", NS: -1}.Encode(),
+		"huge":           strings.Repeat("A", online.MaxPlayRef+1),
 	} {
 		if got, ok := parseRef(ref); ok {
 			t.Errorf("%s accepted: %+v", name, got)
@@ -864,7 +864,7 @@ func TestApp_Run_Errors(t *testing.T) {
 		"bad ref":           {`{"way":"watch","kind":"movie","tmdbId":438631,"ref":"!!"}`, 400},
 		"a step is no play": {call("movie", 438631, src.Rows[0].Ref, ""), 400},
 		"quality row":       {call("movie", 438631, files.Rows[0].Ref, ""), 400},
-		"forged online ref": {call("movie", 438631, (appRef{K: refPlay, R: "x.y"}).encode(), ""), 400},
+		"forged online ref": {call("movie", 438631, (online.PlayRef{K: online.RefPlay, R: "x.y"}).Encode(), ""), 400},
 	} {
 		if w := e.post("/run", c.body, admin); w.Code != c.code || errOf(w) == "" {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
@@ -902,10 +902,10 @@ func TestApp_Step_SourceErrors(t *testing.T) {
 	if w := e.post("/step", call("series", 1396, "bad.ref", ""), admin); w.Code != 400 {
 		t.Fatalf("bad ref: %d %s", w.Code, w.Body)
 	}
-	if w := e.post("/step", call("series", 1396, (appRef{K: refBrowse, R: "forged.ref"}).encode(), ""), admin); w.Code != 400 || errOf(w) != "Неверная ссылка" {
+	if w := e.post("/step", call("series", 1396, (online.PlayRef{K: online.RefBrowse, R: "forged.ref"}).Encode(), ""), admin); w.Code != 400 || errOf(w) != "Неверная ссылка" {
 		t.Fatalf("forged online ref: %d %s", w.Code, w.Body)
 	}
-	if w := e.post("/step", call("series", 1396, (appRef{K: refPlay, R: src.Rows[0].Ref}).encode(), ""), admin); w.Code != 400 {
+	if w := e.post("/step", call("series", 1396, (online.PlayRef{K: online.RefPlay, R: src.Rows[0].Ref}).Encode(), ""), admin); w.Code != 400 {
 		t.Fatalf("play ref as step: %d %s", w.Code, w.Body)
 	}
 }

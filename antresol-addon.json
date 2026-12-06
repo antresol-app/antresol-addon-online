@@ -40,6 +40,9 @@
     "channels.candidates",
     "channels.resolve",
     "channels.release",
-    "helpers.status"
+    "helpers.status",
+    "family.of",
+    "family.adopt",
+    "family.recent"
   ]
 }

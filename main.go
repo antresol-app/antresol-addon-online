@@ -149,6 +149,9 @@ func main() {
 			old := chx
 			chx = nil
 			if svc != nil {
+				// a TV's family.adopt opens the play-ref's signed ref and gates
+				// its title as the routes do
+				hd.Refs, hd.Gate = svc.Refs, svc.Gate
 				// the tracking scanner asks Lampac as an adult identity no
 				// profile has
 				hd.Scanner = online.NewTrackingScanner(svc, coreadapt.Tracking{C: core}, online.User{ID: -1, Name: "tracking"}, 0)

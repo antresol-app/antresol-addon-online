@@ -24,8 +24,6 @@ package api
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -180,62 +178,18 @@ func (a *API) library() online.LibraryLookup {
 
 // --- the refs ---
 
-// What a row's ref leads to.
-const (
-	refBrowse = "b" // a level of a source (the source, a voice, a season, a candidate): the next step browses it
-	refFile   = "f" // a file or episode with several qualities: the next step asks the quality
-	refPlay   = "p" // a file or episode (and quality) to play: the run's
-)
-
-// appRef is a row's ref. R is the signed ref of online (the level or the
-// file); the rest is what a play remembers (the quality asked, the episode
-// the source lists after this one).
-type appRef struct {
-	K  string   `json:"k"`
-	R  string   `json:"r"`
-	Q  string   `json:"q,omitempty"`
-	Qs []string `json:"qs,omitempty"` // the file's qualities (refFile)
-	NS int      `json:"ns,omitempty"`
-	NE int      `json:"ne,omitempty"`
-	L  bool     `json:"l,omitempty"` // no episode is listed after this one
-}
-
-// maxAppRef bounds a ref (online's own are at most 8 KiB).
-const maxAppRef = 16 << 10
-
-// maxQualityName bounds a quality's name in a ref or a run.
-const maxQualityName = 100
-
-func (a appRef) encode() string {
-	b, _ := json.Marshal(a)
-	return base64.RawURLEncoding.EncodeToString(b)
-}
+// A row's ref is the play-ref of the online package (online.PlayRef): the one
+// format of the rows, of x/app/run's play.ref, of the web player's ref for a TV
+// and of family.adopt's.
 
 // parseRef reads a ref; nil for none. ok false: it is not one of ours.
-func parseRef(s string) (*appRef, bool) {
+func parseRef(s string) (*online.PlayRef, bool) {
 	if s == "" {
 		return nil, true
 	}
-	if len(s) > maxAppRef {
-		return nil, false
-	}
-	b, err := base64.RawURLEncoding.DecodeString(s)
+	ref, err := online.ParsePlayRef(s)
 	if err != nil {
 		return nil, false
-	}
-	var ref appRef
-	if json.Unmarshal(b, &ref) != nil || ref.R == "" || len(ref.Q) > maxQualityName || len(ref.Qs) > 20 || ref.NS < 0 || ref.NE < 0 {
-		return nil, false
-	}
-	switch ref.K {
-	case refBrowse, refFile, refPlay:
-	default:
-		return nil, false
-	}
-	for _, q := range ref.Qs {
-		if len(q) > maxQualityName {
-			return nil, false
-		}
 	}
 	return &ref, true
 }
@@ -262,7 +216,7 @@ type appCall struct {
 
 // readCall reads and checks a step or run body; false: the answer is
 // written.
-func (a *API) readCall(w http.ResponseWriter, r *http.Request) (appCall, *appRef, bool) {
+func (a *API) readCall(w http.ResponseWriter, r *http.Request) (appCall, *online.PlayRef, bool) {
 	var in appCall
 	if !decode(w, r, &in) {
 		return in, nil, false
@@ -279,7 +233,7 @@ func (a *API) readCall(w http.ResponseWriter, r *http.Request) (appCall, *appRef
 		in.Season, in.Episode = 0, 0
 	}
 	ref, ok := parseRef(in.Ref)
-	if !ok || len(in.Quality) > maxQualityName {
+	if !ok || len(in.Quality) > online.MaxQualityName {
 		writeErr(w, r, http.StatusBadRequest, msgBadRequest)
 		return in, nil, false
 	}
@@ -369,9 +323,9 @@ func (a *API) appStep(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case ref == nil:
 		step, err = a.sourceStep(ctx, r, u, in, mem)
-	case ref.K == refFile:
+	case ref.K == online.RefFile:
 		step = qualityStep(r, *ref, mem)
-	case ref.K == refBrowse:
+	case ref.K == online.RefBrowse:
 		step, err = a.browseStep(ctx, r, u, in, ref.R, mem)
 	default: // a play is a final row: it has no step
 		writeErr(w, r, http.StatusBadRequest, msgBadRequest)
@@ -395,7 +349,7 @@ func (a *API) sourceStep(ctx context.Context, r *http.Request, u online.User, in
 	offers := a.d.Online.Offers(ctx, u, in.Kind, in.TMDBID, srcs, a.offerWait())
 	rows := make([]appRow, 0, len(srcs))
 	for _, s := range srcs {
-		row := appRow{Ref: appRef{K: refBrowse, R: s.Ref}.encode(), Label: s.Name, Detail: s.Quality,
+		row := appRow{Ref: online.PlayRef{K: online.RefBrowse, R: s.Ref}.Encode(), Label: s.Name, Detail: s.Quality,
 			Current: mem.last.Source != "" && s.ID == mem.last.Source}
 		if o, ok := offers[s.ID]; ok {
 			row.Detail, row.Badges = offerLines(r, s.Quality, o)
@@ -503,7 +457,7 @@ func candidateStep(r *http.Request, lv online.Level) appStep {
 		if c.Year > 0 {
 			label += " (" + strconv.Itoa(c.Year) + ")"
 		}
-		rows = append(rows, appRow{Ref: appRef{K: refBrowse, R: c.Ref}.encode(), Label: label, Detail: c.Details})
+		rows = append(rows, appRow{Ref: online.PlayRef{K: online.RefBrowse, R: c.Ref}.Encode(), Label: label, Detail: c.Details})
 	}
 	return appStep{Title: tr(r, "Вариант"), Rows: rows, Note: tr(r, msgPickMatch), Empty: tr(r, msgSourceEmpty)}
 }
@@ -515,7 +469,7 @@ func voiceStep(r *http.Request, lv online.Level, mem memory) appStep {
 		if mem.last.Voice != "" {
 			cur = v.Name == mem.last.Voice
 		}
-		rows = append(rows, appRow{Ref: appRef{K: refBrowse, R: v.Ref}.encode(), Label: v.Name, Current: cur})
+		rows = append(rows, appRow{Ref: online.PlayRef{K: online.RefBrowse, R: v.Ref}.Encode(), Label: v.Name, Current: cur})
 	}
 	return appStep{Title: tr(r, "Озвучка"), Rows: rows, Empty: tr(r, msgSourceEmpty)}
 }
@@ -523,7 +477,7 @@ func voiceStep(r *http.Request, lv online.Level, mem memory) appStep {
 func seasonStep(r *http.Request, lv online.Level, mem memory) appStep {
 	rows := make([]appRow, 0, len(lv.Seasons))
 	for _, s := range lv.Seasons {
-		rows = append(rows, appRow{Ref: appRef{K: refBrowse, R: s.Ref}.encode(), Label: tr(r, "Сезон %d", s.Number),
+		rows = append(rows, appRow{Ref: online.PlayRef{K: online.RefBrowse, R: s.Ref}.Encode(), Label: tr(r, "Сезон %d", s.Number),
 			Current: mem.last.Season == s.Number})
 	}
 	return appStep{Title: tr(r, "Сезон"), Rows: rows, Empty: tr(r, msgSourceEmpty)}
@@ -540,7 +494,7 @@ func episodeStep(r *http.Request, lv online.Level, in appCall, mem memory) appSt
 		if in.Episode > 0 && (e.Episode != in.Episode || (in.Season > 0 && e.Season != in.Season)) {
 			continue
 		}
-		ref := appRef{K: refPlay, R: e.Ref}
+		ref := online.PlayRef{K: online.RefPlay, R: e.Ref}
 		if i+1 < len(lv.Episodes) {
 			ref.NS, ref.NE = lv.Episodes[i+1].Season, lv.Episodes[i+1].Episode
 		} else {
@@ -564,7 +518,7 @@ func fileStep(r *http.Request, lv online.Level, mem memory) appStep {
 		if label == "" {
 			label = tr(r, msgDefaultAudio)
 		}
-		rows = append(rows, itemRow(r, appRef{K: refPlay, R: f.Ref}, label, f.Qualities, f.Subtitles, f.SubtitleTracks,
+		rows = append(rows, itemRow(r, online.PlayRef{K: online.RefPlay, R: f.Ref}, label, f.Qualities, f.Subtitles, f.SubtitleTracks,
 			mem.last.Voice != "" && voice == mem.last.Voice))
 	}
 	return appStep{Title: tr(r, "Озвучка"), Rows: rows, Empty: tr(r, msgSourceEmpty)}
@@ -576,15 +530,15 @@ func fileVoice(f online.File) string { return online.FileVoice(f) }
 // itemRow is a file or episode as a row: its qualities as the second line,
 // its subtitles as a badge. One quality (or none) is played at once; several
 // are asked next.
-func itemRow(r *http.Request, ref appRef, label string, qualities []string, subs int, tracks []online.SubInfo, current bool) appRow {
+func itemRow(r *http.Request, ref online.PlayRef, label string, qualities []string, subs int, tracks []online.SubInfo, current bool) appRow {
 	row := appRow{Label: label, Detail: strings.Join(qualities, " · "), Current: current, Final: len(qualities) <= 1}
 	if subs > 0 {
 		row.Badges = []string{subsBadge(r, online.SubLangsOf(tracks))}
 	}
 	if !row.Final {
-		ref.K, ref.Qs = refFile, qualities
+		ref.K, ref.Qs = online.RefFile, qualities
 	}
-	row.Ref = ref.encode()
+	row.Ref = ref.Encode()
 	return row
 }
 
@@ -597,12 +551,12 @@ func subsBadge(r *http.Request, langs []string) string {
 	return tr(r, "Субтитры: %s", listed(langs, ", "))
 }
 
-func qualityStep(r *http.Request, ref appRef, mem memory) appStep {
+func qualityStep(r *http.Request, ref online.PlayRef, mem memory) appStep {
 	rows := make([]appRow, 0, len(ref.Qs))
 	for _, q := range ref.Qs {
 		play := ref
-		play.K, play.Q, play.Qs = refPlay, q, nil
-		rows = append(rows, appRow{Ref: play.encode(), Label: q, Current: q == mem.last.Quality, Final: true})
+		play.K, play.Q, play.Qs = online.RefPlay, q, nil
+		rows = append(rows, appRow{Ref: play.Encode(), Label: q, Current: q == mem.last.Quality, Final: true})
 	}
 	return appStep{Title: tr(r, "Качество"), Rows: rows, Empty: tr(r, msgSourceEmpty)}
 }
