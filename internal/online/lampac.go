@@ -25,7 +25,9 @@ import (
 
 // UserAgent is the one User-Agent of every Lampac call and of upstream
 // fetches that name none: links signed for a User-Agent then still play.
-const UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+// A Linux one: some stream CDNs drop the connection of a Windows browser
+// (Lampac 1.93.1 moved its own stream headers to this one for the same reason).
+const UserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 // Errors of the Lampac adapter; their text is what the person sees.
 var (

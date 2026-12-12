@@ -1,3 +1,7 @@
+## 0.2.2
+
+- Streams from CDNs that drop a Windows browser play again: the addon sends a Linux browser User-Agent, as Lampac 1.93.1 does for its stream headers.
+
 ## 0.2.1
 
 - Streams that refuse a request without a Referer now play: the stream's own origin is sent.
