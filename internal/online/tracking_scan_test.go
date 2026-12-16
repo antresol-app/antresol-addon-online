@@ -5,27 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/antresol-app/antresol-addon-online/internal/corecopy/tracking"
 )
 
-// fakeOnline answers Sources with srcs and Browse from levels by ref.
+// fakeOnline answers Sources with srcs and Browse from levels by ref; a
+// ref in hang answers only when the call's context ends.
 type fakeOnline struct {
+	mu      sync.Mutex
 	srcs    []Source
 	levels  map[string]Level
+	hang    map[string]bool
 	browsed []string
 	users   []User
 }
 
 func (f *fakeOnline) Sources(_ context.Context, u User, kind string, tmdbID int) ([]Source, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.users = append(f.users, u)
 	return f.srcs, nil
 }
 
-func (f *fakeOnline) Browse(_ context.Context, u User, ref string) (Level, error) {
+func (f *fakeOnline) Browse(ctx context.Context, u User, ref string) (Level, error) {
+	f.mu.Lock()
 	f.browsed = append(f.browsed, ref)
+	hang := f.hang[ref]
+	f.mu.Unlock()
+	if hang {
+		<-ctx.Done()
+		return Level{}, ctx.Err()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	lv, ok := f.levels[ref]
 	if !ok {
 		return Level{}, fmt.Errorf("no level %s", ref)
@@ -49,7 +64,7 @@ func seriesEps() []tracking.Episode {
 
 func newOnlineScanner(f *fakeOnline, maxVoices int) *onlineScanner {
 	sc := NewTrackingScanner(nil, nil, User{ID: -7, Name: "tracking"}, maxVoices).(*onlineScanner)
-	sc.api, sc.pause = f, 0
+	sc.api, sc.pause, sc.workers = f, 0, 1 // one at a time: the browse order is fixed
 	return sc
 }
 
@@ -330,5 +345,99 @@ func TestOnlineRowsCarryProviderIDAndLang(t *testing.T) {
 			len(s.Meta.Subs) != len(c.subs) || (len(c.subs) == 1 && s.Meta.Subs[0] != c.subs[0]) {
 			t.Fatalf("row %d: %+v", i, s)
 		}
+	}
+}
+
+// A source that does not answer is cut at its own budget, one the scan's
+// budget leaves no time for is not asked: both keep their previous rows,
+// the scan answers in time with the rest, and they go first next time.
+func TestOnlineScannerBoundedBySourceAndScanBudgets(t *testing.T) {
+	f := &fakeOnline{
+		srcs: []Source{{ID: "a", Name: "A", Ref: "a"}, {ID: "slow", Name: "Slow", Ref: "slow"}, {ID: "c", Name: "C", Ref: "c"}},
+		levels: map[string]Level{
+			"a":    {Level: "seasons", Seasons: []Season{{Number: 2, Ref: "a/s2"}}},
+			"a/s2": episodes("a", nil),
+			"c":    {Level: "seasons", Seasons: []Season{{Number: 2, Ref: "c/s2"}}},
+			"c/s2": episodes("c", nil),
+		},
+		hang: map[string]bool{"slow": true},
+	}
+	sc := newOnlineScanner(f, 0)
+	sc.perSource, sc.total = 150*time.Millisecond, 100*time.Millisecond
+	old := onlineNow.Add(-5 * time.Hour)
+	sc.store = &fakeStore{rows: []tracking.Source{row("Slow", 2, 1, "slow/e1", old), row("C", 2, 1, "c/old", old)}}
+	sc.now = func() time.Time { return onlineNow }
+	start := time.Now()
+	got, err := sc.Scan(context.Background(), tracking.Title{ID: 1, Kind: "series", TMDBID: 5}, seriesEps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("the scan took %v", took)
+	}
+	want := "S2E1 A a/e1 1080p []; S2E2 A a/e2 720p []; S2E1 Slow slow/e1  []; S2E1 C c/old  []"
+	if srcKeys(got) != want {
+		t.Fatalf("sources\n got %s\nwant %s", srcKeys(got), want)
+	}
+	if strings.Join(f.browsed, ",") != "a,a/s2,slow" {
+		t.Fatalf("browsed %v", f.browsed)
+	}
+	// the next scan starts with the ones cut short
+	f.browsed, f.hang = nil, nil
+	f.levels["slow"] = Level{Level: "seasons", Seasons: []Season{{Number: 2, Ref: "slow/s2"}}}
+	f.levels["slow/s2"] = episodes("slow", nil)
+	sc.total = time.Second
+	sc.last = map[int64]time.Time{}
+	if _, err := sc.Scan(context.Background(), tracking.Title{ID: 1, Kind: "series", TMDBID: 5}, seriesEps()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(f.browsed, ",") != "slow,slow/s2,c,c/s2,a,a/s2" {
+		t.Fatalf("browsed %v", f.browsed)
+	}
+	if len(sc.behind) != 0 {
+		t.Fatalf("behind %v", sc.behind)
+	}
+}
+
+// Sources are walked two at a time: two slow ones take one source budget,
+// not two.
+func TestOnlineScannerWalksTwoAtOnce(t *testing.T) {
+	f := &fakeOnline{
+		srcs:   []Source{{ID: "x", Name: "X", Ref: "x"}, {ID: "y", Name: "Y", Ref: "y"}, {ID: "a", Name: "A", Ref: "a"}},
+		levels: map[string]Level{"a": {Level: "seasons", Seasons: []Season{{Number: 2, Ref: "a/s2"}}}, "a/s2": episodes("a", nil)},
+		hang:   map[string]bool{"x": true, "y": true},
+	}
+	sc := newOnlineScanner(f, 0)
+	sc.workers, sc.perSource, sc.total = scanWorkers, 300*time.Millisecond, 450*time.Millisecond
+	got, err := sc.Scan(context.Background(), tracking.Title{ID: 1, Kind: "series", TMDBID: 5}, seriesEps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srcKeys(got) != "S2E1 A a/e1 1080p []; S2E2 A a/e2 720p []" {
+		t.Fatalf("sources %s", srcKeys(got))
+	}
+}
+
+// A scan leaves the hook's deadline a margin, and never runs over its own
+// budget.
+func TestOnlineScannerBudget(t *testing.T) {
+	sc := newOnlineScanner(&fakeOnline{}, 0)
+	if d := sc.budget(context.Background()); d != scanBudget {
+		t.Fatalf("no deadline: %v", d)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if d := sc.budget(ctx); d > 20*time.Second || d < 19*time.Second {
+		t.Fatalf("30 s deadline: %v", d)
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel2()
+	if d := sc.budget(ctx2); d != time.Second {
+		t.Fatalf("3 s deadline: %v", d)
+	}
+	ctx3, cancel3 := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel3()
+	if d := sc.budget(ctx3); d != scanBudget {
+		t.Fatalf("the hook's minute: %v", d)
 	}
 }

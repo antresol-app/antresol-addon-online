@@ -47,6 +47,9 @@ var (
 	// errBusy: all 4 Lampac slots stayed taken (Vault is saturated, not
 	// the source failing).
 	errBusy = errors.New("busy")
+	// errNeedsClient marks an ErrSourceFailed that was {"rch": true}: the
+	// source works only through a Lampa client's own connection (rch).
+	errNeedsClient = errors.New("the source needs a Lampa client (rch)")
 )
 
 const (
@@ -354,7 +357,7 @@ func classify(b []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w (accsdb)", ErrSourceFailed, ErrAuth)
 	}
 	if truthy(m["rch"]) {
-		return nil, fmt.Errorf("%w: the source needs a Lampa client (rch)", ErrSourceFailed)
+		return nil, fmt.Errorf("%w: %w", ErrSourceFailed, errNeedsClient)
 	}
 	return t, nil
 }

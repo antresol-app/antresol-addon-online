@@ -52,7 +52,8 @@ type LampacSource struct {
 }
 
 // LampacSources lists the sources Lampac has (its /lite/events of the
-// status' probe title, the ones a Lampa client is not needed for), in
+// status' probe title, the ones a Lampa client is not needed for, by its
+// flag or by a recent answer), in
 // Lampac's order, whatever the admin's choice.
 func (s *Service) LampacSources(ctx context.Context) ([]LampacSource, error) {
 	if s == nil || s.L == nil {
@@ -72,7 +73,7 @@ func (s *Service) LampacSources(ctx context.Context) ([]LampacSource, error) {
 	out := []LampacSource{}
 	seen := map[string]bool{}
 	for _, e := range evs {
-		if e.Rch || !balanserRe.MatchString(e.Balanser) || seen[e.Balanser] {
+		if e.Rch || !balanserRe.MatchString(e.Balanser) || seen[e.Balanser] || s.needsClient(e.Balanser) {
 			continue
 		}
 		seen[e.Balanser] = true

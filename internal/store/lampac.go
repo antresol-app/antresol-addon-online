@@ -16,6 +16,7 @@ const (
 	keyLampacSources = "lampac_sources"
 	keyLampacUID     = "lampac_uid"
 	keyKnownSources  = "known_sources"
+	keyRchSources    = "rch_sources"
 )
 
 // Lampac is the Lampac connection the admin saved. An empty URL means
@@ -145,4 +146,39 @@ func (s Settings) KnownSources(ctx context.Context) (KnownSources, error) {
 // SetKnownSources saves them, stamped now.
 func (s Settings) SetKnownSources(ctx context.Context, shown map[string]bool) error {
 	return setJSON(ctx, s.DB, keyKnownSources, KnownSources{Shown: shown, At: time.Now().UTC()})
+}
+
+// RchSources reads, for the Lampac at origin (scheme://host), when each
+// source last answered that it needs a Lampa client (none: an empty map).
+func (s Settings) RchSources(ctx context.Context, origin string) (map[string]time.Time, error) {
+	var all map[string]map[string]time.Time
+	if err := getJSON(ctx, s.DB, keyRchSources, &all); err != nil {
+		return nil, err
+	}
+	if all[origin] == nil {
+		return map[string]time.Time{}, nil
+	}
+	return all[origin], nil
+}
+
+// SetRchSources saves them for the Lampac at origin; other origins' marks
+// stay.
+func (s Settings) SetRchSources(ctx context.Context, origin string, marks map[string]time.Time) error {
+	raw, ok, err := get(ctx, s.DB, keyRchSources)
+	if err != nil {
+		return err
+	}
+	var all map[string]map[string]time.Time
+	if ok && json.Unmarshal([]byte(raw), &all) != nil {
+		all = nil // a value that does not parse is replaced
+	}
+	if all == nil {
+		all = map[string]map[string]time.Time{}
+	}
+	if len(marks) == 0 {
+		delete(all, origin)
+	} else {
+		all[origin] = marks
+	}
+	return setJSON(ctx, s.DB, keyRchSources, all)
 }

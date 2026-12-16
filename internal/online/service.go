@@ -139,6 +139,18 @@ type Service struct {
 	SaveKnown func(ctx context.Context, shown map[string]bool) error
 	smu       sync.Mutex // saves, one at a time
 	saved     uint64     // the revision last saved (under smu)
+
+	rmu  sync.Mutex
+	rch  map[string]time.Time // balancer → when it last answered that it needs a Lampa client (rch.go)
+	rver uint64               // rch's revision, for the saves (under rmu)
+	// LoadRch and SaveRch keep those marks across restarts, for this
+	// Lampac (nil: in memory only).
+	LoadRch func(ctx context.Context) (map[string]time.Time, error)
+	SaveRch func(ctx context.Context, marks map[string]time.Time) error
+	rsmu    sync.Mutex // saves, one at a time
+	rsaved  uint64     // the revision last saved (under rsmu)
+	// Now is the clock of the marks (nil: time.Now).
+	Now func() time.Time
 }
 
 // knownMaxAge is how old saved balancers may be to be believed after a
@@ -175,6 +187,7 @@ func (s *Service) init() {
 		}
 		s.up = upstream{http: c, lampac: s.L}
 		s.loadKnown()
+		s.loadRch()
 		if s.Proxy != nil && s.Proxy.Subs == nil {
 			s.Proxy.Subs = s.Subs // before the first session opens
 		}
@@ -382,7 +395,8 @@ var balanserRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // Sources lists the working sources of a title: gate, ids, /lite/events
 // (within SourcesBudget), the show:true and non-rch ones in Lampac's
-// order. A list is cached for 10 minutes.
+// order, without the ones that answered lately that they need a Lampa
+// client (rch.go). A list is cached for 10 minutes.
 func (s *Service) Sources(ctx context.Context, u User, kind string, tmdbID int) ([]Source, error) {
 	if !s.on() {
 		return nil, ErrOff
@@ -403,7 +417,7 @@ func (s *Service) Sources(ctx context.Context, u User, kind string, tmdbID int) 
 	}
 	k := titleKey{kind, tmdbID}
 	if v, ok := s.events.get(ctx, k); ok {
-		return s.prefs().arrange(v), nil
+		return s.prefs().arrange(s.withoutRch(v)), nil
 	}
 	q := s.card(ctx, kind, tmdbID, t)
 	// the title page's background warm-up and the picker may ask at once;
@@ -433,7 +447,7 @@ func (s *Service) Sources(ctx context.Context, u User, kind string, tmdbID int) 
 		}
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
-	return s.prefs().arrange(out), nil
+	return s.prefs().arrange(s.withoutRch(out)), nil
 }
 
 // sourcesOf are the sources of a title's events: the show:true and
@@ -513,7 +527,7 @@ func (s *Service) Source(ctx context.Context, u User, kind string, tmdbID int, i
 	if u.IsKid {
 		return Source{}, ErrKid
 	}
-	if !balanserRe.MatchString(id) || s.sourceOff(id) {
+	if !balanserRe.MatchString(id) || s.sourceOff(id) || s.needsClient(id) {
 		return Source{}, ErrNothing
 	}
 	ctx = ForUser(ctx, u.ID)
@@ -704,6 +718,7 @@ func (s *Service) levelBody(ctx context.Context, p string) ([]byte, error) {
 			err = fmt.Errorf("%w: timeout", ErrSourceFailed) // no longer ErrUnavailable
 		}
 		s.log().Info("online: level", "lampac", redactLampac(s.L.Base.String()), "source", sourceOf(p), "err", err)
+		s.noteRch(sourceOf(p), err)
 		return nil, err
 	}
 	return b, nil
@@ -871,7 +886,7 @@ func (s *Service) Status(ctx context.Context) (StatusDTO, error) {
 	case err == nil, errors.Is(err, ErrNothing):
 		st.Reachable = true
 		for _, e := range evs {
-			if e.Show && !e.Rch && balanserRe.MatchString(e.Balanser) {
+			if e.Show && !e.Rch && balanserRe.MatchString(e.Balanser) && !s.needsClient(e.Balanser) {
 				st.Sources++
 			}
 		}
@@ -1197,6 +1212,7 @@ func (s *Service) call(ctx context.Context, raw string, rc RefContext) (PlayItem
 				err = fmt.Errorf("%w: timeout", ErrSourceFailed)
 			}
 			s.log().Info("online: call", "lampac", redactLampac(s.L.Base.String()), "source", rc.Source, "err", err)
+			s.noteRch(rc.Source, err)
 			return PlayItem{}, err
 		}
 	}

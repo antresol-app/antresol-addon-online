@@ -137,3 +137,47 @@ func TestKnownSources(t *testing.T) {
 		t.Fatal("a stored value that is not JSON was used")
 	}
 }
+
+// TestRchSources: the marks are kept per Lampac origin; a save for one
+// leaves the others, an empty save drops its origin, and a value that does
+// not parse fails a read but is replaced by a save.
+func TestRchSources(t *testing.T) {
+	ctx := context.Background()
+	d := openDB(t)
+	s := Settings{DB: d.DB}
+	const one, two = "http://lampac:9118", "http://other:9118"
+	if m, err := s.RchSources(ctx, one); err != nil || len(m) != 0 {
+		t.Fatalf("none saved: %v %v", m, err)
+	}
+	at := time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)
+	if err := s.SetRchSources(ctx, one, map[string]time.Time{"delta": at}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRchSources(ctx, two, map[string]time.Time{"omega": at}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.RchSources(ctx, one); err != nil || len(m) != 1 || !m["delta"].Equal(at) {
+		t.Fatalf("origin one: %v %v", m, err)
+	}
+	if err := s.SetRchSources(ctx, one, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := s.RchSources(ctx, one); len(m) != 0 {
+		t.Fatalf("dropped: %v", m)
+	}
+	if m, _ := s.RchSources(ctx, two); len(m) != 1 {
+		t.Fatalf("origin two lost: %v", m)
+	}
+	if _, err := d.Exec(`UPDATE settings SET value='{' WHERE key='rch_sources'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RchSources(ctx, one); err == nil {
+		t.Fatal("a stored value that is not JSON was used")
+	}
+	if err := s.SetRchSources(ctx, one, map[string]time.Time{"delta": at}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.RchSources(ctx, one); err != nil || len(m) != 1 {
+		t.Fatalf("after replace: %v %v", m, err)
+	}
+}

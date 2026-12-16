@@ -113,6 +113,15 @@ func (b *Booted) build(conn *lampacConn) *online.Service {
 			return k.Shown, k.At, err
 		}
 		svc.SaveKnown = b.Settings.SetKnownSources
+		// the sources that need a Lampa client stay hidden across a
+		// restart, for this Lampac only
+		at := svc.L.Base.Scheme + "://" + svc.L.Base.Host
+		svc.LoadRch = func(ctx context.Context) (map[string]time.Time, error) {
+			return b.Settings.RchSources(ctx, at)
+		}
+		svc.SaveRch = func(ctx context.Context, marks map[string]time.Time) error {
+			return b.Settings.SetRchSources(ctx, at, marks)
+		}
 	}
 	b.conn.Store(conn)
 	b.svc.Store(svc)
