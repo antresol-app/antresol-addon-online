@@ -1,3 +1,8 @@
+## 0.2.3
+
+- Sources that only work from a Lampa client are no longer offered: a source that answers it needs one is hidden for a day.
+- The tracking scan finishes within its deadline: sources are asked two at a time with their own time limit, the slow ones first next time.
+
 ## 0.2.2
 
 - Streams from CDNs that drop a Windows browser play again: the addon sends a Linux browser User-Agent, as Lampac 1.93.1 does for its stream headers.
