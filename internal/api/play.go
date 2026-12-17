@@ -172,7 +172,7 @@ func (a *API) startPlay(ctx context.Context, u online.User, in playRequest) (sta
 	warmSubs()
 	subs := make([]subTrack, 0, len(res.Subtitles))
 	for i, s := range res.Subtitles {
-		subs = append(subs, subTrack{Index: i, Codec: "webvtt", Lang: s.Lang, Title: s.Label, Label: s.Label,
+		subs = append(subs, subTrack{Index: i, Codec: "webvtt", Lang: s.Lang, Title: online.SubExtra(s.Label), Label: s.Label,
 			External: true, URL: svc.Proxy.SubURL(sid, i, "")})
 	}
 	options := res.Qualities

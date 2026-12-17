@@ -262,8 +262,10 @@ func TestOnlineSubtitlesInPlay(t *testing.T) {
 		t.Fatalf("subtitles: %d %s", w.Code, w.Body)
 	}
 	s := a.Subtitles[0]
-	// the shape of /api/play's tracks: the players read title, not label
-	if s.Index != 0 || s.Label != "Русские" || s.Title != "Русские" || s.Codec != "webvtt" || !s.External || s.Forced || s.BurnIn || s.Lang != "ru" ||
+	// the shape of /api/play's tracks: the players read title, not label; the
+	// title holds only what the label adds to the language the player names
+	// itself in the interface language («Русские» adds nothing)
+	if s.Index != 0 || s.Label != "Русские" || s.Title != "" || s.Codec != "webvtt" || !s.External || s.Forced || s.BurnIn || s.Lang != "ru" ||
 		s.URL != StreamBase+a.Session+"/subs/0.vtt" {
 		t.Fatalf("track: %+v", s)
 	}

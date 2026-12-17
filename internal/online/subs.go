@@ -280,12 +280,17 @@ func SubLang(label, path string) string {
 // labelLang is the language a subtitle's label names ("Русские", "eng",
 // "English (Forced)"), else "".
 func labelLang(label string) string {
-	for _, w := range strings.FieldsFunc(label, func(r rune) bool { return r == ' ' || r == '(' || r == ')' || r == '[' || r == ']' || r == ',' }) {
-		if l := subtitles.NormLang(w); l != "" {
+	for _, w := range labelWords(label) {
+		if l := wordLang(w); l != "" {
 			return l
 		}
 	}
-	return subtitles.NormLang(label)
+	return wordLang(label)
+}
+
+// labelWords are the words of a subtitle label.
+func labelWords(label string) []string {
+	return strings.FieldsFunc(label, func(r rune) bool { return r == ' ' || r == '(' || r == ')' || r == '[' || r == ']' || r == ',' })
 }
 
 // PlaySubtitles is r's subtitles for a play answer (at most 8) without

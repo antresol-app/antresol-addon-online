@@ -174,3 +174,32 @@ func TestSubFailFor(t *testing.T) {
 		}
 	}
 }
+
+// The player names a subtitle track's language in the interface language, so
+// the label that goes with it keeps only what it adds: the source's own word
+// for the language («Русские», «Английские») and «Субтитры» say nothing more.
+func TestSubExtra(t *testing.T) {
+	for label, want := range map[string]string{
+		"Русские":          "",
+		"русские":          "",
+		"Английские":       "",
+		"English":          "",
+		"eng":              "",
+		"Субтитры":         "",
+		"Русские (Forced)": "Forced",
+		"English (SDH)":    "SDH",
+		"Eng, Forced":      "Forced",
+		"Надписи":          "Надписи",
+		"1":                "1",
+		"":                 "",
+	} {
+		if got := SubExtra(label); got != want {
+			t.Errorf("SubExtra(%q) = %q, want %q", label, got, want)
+		}
+	}
+	for label, want := range map[string]string{"Английские": "en", "Украинские (SDH)": "uk", "Надписи": ""} {
+		if got := labelLang(label); got != want {
+			t.Errorf("labelLang(%q) = %q, want %q", label, got, want)
+		}
+	}
+}

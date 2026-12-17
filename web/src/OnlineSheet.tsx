@@ -222,12 +222,22 @@ export function offerBadges(o: SourceOffer | null | undefined): string[] {
   return out
 }
 
-/** «Русские, English» for the chosen file or episode ('' without subtitles). */
+/** «Subtitles» in a source's label: it names no language, so it is no name of a track. */
+const GENERIC_LABEL = /^(?:субтитры|субтитр|subtitles?|subs?)$/i
+
+/**
+ * «Russian, English» for the chosen file or episode ('' without subtitles): a
+ * track's language in the interface language, else what its label says (the
+ * source's own word, for a track whose language is not known).
+ */
 export function subtitleNames(item: Playable | undefined): string {
   if (!item || item.subtitles <= 0) return ''
   const tracks = item.subtitleTracks ?? []
   if (tracks.length === 0) return ''
-  const names = tracks.map((s, i) => s.label.trim() || languageName(s.lang) || tr('player.track.subtitlesN', { n: i + 1 }))
+  const names = tracks.map((s, i) => {
+    const label = s.label.trim()
+    return languageName(s.lang) || (GENERIC_LABEL.test(label) ? '' : label) || tr('player.track.subtitlesN', { n: i + 1 })
+  })
   return [...new Set(names)].join(', ')
 }
 

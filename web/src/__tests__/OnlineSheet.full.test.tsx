@@ -122,7 +122,7 @@ describe('OnlineSheet', () => {
     const voices = screen.getByRole('radiogroup', { name: 'Озвучка' })
     expect(within(voices).getByRole('radio', { name: /Дубляж/ })).toHaveTextContent('ДубляжСубтитры RU EN')
     expect(within(voices).getByRole('radio', { name: /LostFilm/ })).toHaveTextContent(/^LostFilm$/)
-    expect(screen.getByTestId('summary-subtitles')).toHaveTextContent('СубтитрыРусские, English')
+    expect(screen.getByTestId('summary-subtitles')).toHaveTextContent('СубтитрыРусский, Английский')
   })
 
   it('a series source row learns its voices and subtitles from its first season, in the background', async () => {
@@ -167,7 +167,7 @@ describe('OnlineSheet', () => {
     expect(within(list).getByRole('radio', { name: /Серия 1/ })).toHaveTextContent(/^Серия 1$/)
     expect(screen.queryByTestId('summary-subtitles')).toBeNull()
     await userEvent.click(within(list).getByRole('radio', { name: /Серия 2/ }))
-    expect(screen.getByTestId('summary-subtitles')).toHaveTextContent('Русские, Надписи')
+    expect(screen.getByTestId('summary-subtitles')).toHaveTextContent('Русский, Надписи')
   })
 
   it('offers: voices of the level or of its files; subtitles unknown on a seasons level', () => {
