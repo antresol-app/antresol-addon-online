@@ -22,7 +22,8 @@ func newProgressEnv(t *testing.T) *progressEnv {
 	t.Helper()
 	u := User{ID: 1, UID: "u-mama", Name: "Мама", IsAdmin: true}
 	e := &progressEnv{core: &coretest.Core{Profiles: []addonkit.User{u}}, u: u, now: time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)}
-	e.ps = &ProgressStore{DB: testDB(t), Lib: e.core, Progress: e.core, Users: e.core, Now: func() time.Time { return e.now }}
+	e.ps = &ProgressStore{DB: testDB(t), Lib: e.core, Progress: e.core, Users: e.core, Now: func() time.Time { return e.now },
+		OwnedWait: time.Minute} // a loaded test machine never cuts a lookup short
 	// both clocks are the test's: nothing depends on the wall clock
 	e.core.Now = func() time.Time { return e.now }
 	return e
@@ -225,6 +226,9 @@ type failingLib struct{}
 
 func (failingLib) ItemByTMDB(context.Context, string, int64) (addonkit.Item, bool, error) {
 	return addonkit.Item{}, false, errors.New("disk")
+}
+func (failingLib) ItemIDsByTMDB(context.Context, string, []int64) (map[int64]int64, error) {
+	return nil, errors.New("disk")
 }
 func (failingLib) EpisodeItems(context.Context, int64, int64) ([]addonkit.EpisodeItem, error) {
 	return nil, errors.New("disk")

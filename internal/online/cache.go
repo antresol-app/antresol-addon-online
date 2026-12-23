@@ -87,6 +87,15 @@ func (c *ttlCache[K, V]) putFor(k K, v V, ttl time.Duration) {
 	}
 }
 
+// clear drops everything.
+func (c *ttlCache[K, V]) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ll.Init()
+	clear(c.m)
+	c.bytes = 0
+}
+
 // remove drops e (c.mu held).
 func (c *ttlCache[K, V]) remove(e *list.Element) {
 	ent := e.Value.(*cacheEntry[K, V])

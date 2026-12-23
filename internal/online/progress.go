@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,9 @@ type LibraryLookup interface {
 	// ItemByTMDB is the top-level movie or series with a TMDB id (ok
 	// false when there is none).
 	ItemByTMDB(ctx context.Context, kind string, tmdbID int64) (addonkit.Item, bool, error)
+	// ItemIDsByTMDB maps the TMDB ids of one kind the library has to their
+	// item ids, in one call.
+	ItemIDsByTMDB(ctx context.Context, kind string, ids []int64) (map[int64]int64, error)
 	// EpisodeItems are the library items of the series' episodes profile
 	// userID may see (GET /library/series/{tmdbId}/episode-items).
 	EpisodeItems(ctx context.Context, userID, tmdbID int64) ([]addonkit.EpisodeItem, error)
@@ -135,8 +139,15 @@ type ProgressStore struct {
 	// carried); kept targetsTTL by profile.
 	Targets WriteTargets
 	Now     func() time.Time
+	// OwnedWait is how long Continue waits for the library (0: ownedWait).
+	OwnedWait time.Duration
 
 	once sync.Once
+	// owns is what the library last said of a title (own*); lookups are the
+	// running library lookups by profile id (closed when done)
+	owns    *ttlCache[ownKey, int]
+	mu      sync.Mutex
+	lookups map[int64]chan struct{}
 	// eps: the library episodes a profile sees of a series, kept for
 	// episodesTTL (a save every 10 s must not list them again each time);
 	// mirrored: the position of an entry's last mirror, for mirrorEvery.
@@ -176,6 +187,8 @@ func (p *ProgressStore) caches() {
 		p.fam.now = p.now
 		p.names = newTTLCache[struct{}, map[string]string](1, namesTTL)
 		p.names.now = p.now
+		p.owns = newTTLCache[ownKey, int](20_000, 24*time.Hour)
+		p.lookups = map[int64]chan struct{}{}
 	})
 }
 
@@ -309,7 +322,7 @@ func (p *ProgressStore) save(ctx context.Context, u User, e Entry, mode mirrorMo
 	mk := mirrorKey{u.UID, e.Kind, e.TMDBID, e.Season, e.Episode}
 	if last, ok := p.mirrored.get(ctx, mk); ok && !e.Finished && e.PositionMs-last < mirrorEvery && last-e.PositionMs < mirrorEvery {
 		// the library has the position of a few seconds ago: the row stays
-		// the library's (in_library), as SeedLibrary and hasLocal read it
+		// the library's (in_library), as SeedLibrary and Continue read it
 		if err := p.markInLibrary(ctx, u.UID, e, at); err != nil && ctx.Err() == nil {
 			log.Printf("online progress: mark %s %d: %v", e.Kind, e.TMDBID, err)
 		}
@@ -530,6 +543,10 @@ func (p *ProgressStore) withLocal(ctx context.Context, userID int64, es []Entry)
 // a finished episode the next one is (Next: the one the source listed
 // after it, else the next number, resumed where it was left if it was
 // started), unless the source listed none after it.
+//
+// The library is asked about all the titles at once and waited for at most
+// OwnedWait (owned): home.continue has 500 ms for everything, so a slow or
+// failing core never fails the answer.
 func (p *ProgressStore) Continue(ctx context.Context, u User, limit int) ([]Entry, error) {
 	if u.UID == "" {
 		return nil, ErrNoProfile
@@ -545,7 +562,7 @@ func (p *ProgressStore) Continue(ctx context.Context, u User, limit int) ([]Entr
 		id   int
 	}
 	seen := map[title]bool{}
-	var out []Entry
+	var open []Entry
 	for _, e := range all {
 		k := title{e.Kind, e.TMDBID}
 		if seen[k] {
@@ -555,11 +572,12 @@ func (p *ProgressStore) Continue(ctx context.Context, u User, limit int) ([]Entr
 		if e.Finished && (e.Kind == "movie" || e.LastListed) {
 			continue
 		}
-		local, err := p.hasLocal(ctx, u.ID, e)
-		if err != nil {
-			return nil, err
-		}
-		if local {
+		open = append(open, e)
+	}
+	owned := p.owned(ctx, u.ID, open)
+	var out []Entry
+	for i, e := range open {
+		if owned[i] {
 			continue // the library's «Продолжить» shows it
 		}
 		if e.Finished {
@@ -601,36 +619,6 @@ func (p *ProgressStore) next(ctx context.Context, uid string, e Entry, ownOnly b
 	return out, nil
 }
 
-// hasLocal is whether the entry's own movie or episode is in the library
-// with library progress of the user, or its position reached that
-// progress before (cleared since by «Не просмотрено»).
-func (p *ProgressStore) hasLocal(ctx context.Context, userID int64, e Entry) (bool, error) {
-	if p.Lib == nil || p.Progress == nil {
-		return false, nil
-	}
-	id, ok, err := p.libraryItem(ctx, userID, e)
-	if refused(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("online progress: %w", err)
-	}
-	if !ok {
-		return false, nil
-	}
-	if e.InLibrary {
-		return true, nil
-	}
-	_, ok, err = p.local(ctx, userID, id)
-	if refused(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("online progress: local: %w", err)
-	}
-	return ok, nil
-}
-
 // maxSeedRows bounds the entries one SeedLibrary pass looks at.
 const maxSeedRows = 5000
 
@@ -649,6 +637,9 @@ func (p *ProgressStore) SeedLibrary(ctx context.Context) error {
 	if p.Lib == nil || p.Progress == nil || p.Users == nil {
 		return nil
 	}
+	// a scan may have added episodes: list them afresh
+	p.caches()
+	p.eps.clear()
 	users, err := p.Users.Users(ctx)
 	if err != nil {
 		return fmt.Errorf("online progress: profiles: %w", err)
@@ -686,6 +677,21 @@ func (p *ProgressStore) SeedLibrary(ctx context.Context) error {
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("online progress: %w", err)
 	}
+	// the titles the library has at all, in one call a kind: most rows are
+	// of titles it does not, and each of those would cost a call of its own
+	tmdb := map[string][]int64{}
+	for _, r := range all {
+		if _, ok := ids[r.uid]; ok {
+			tmdb[r.e.Kind] = append(tmdb[r.e.Kind], int64(r.e.TMDBID))
+		}
+	}
+	has := map[string]map[int64]int64{}
+	for kind, list := range tmdb {
+		slices.Sort(list)
+		if has[kind], err = p.Lib.ItemIDsByTMDB(ctx, kind, slices.Compact(list)); err != nil {
+			return fmt.Errorf("online progress: seed: library: %w", err)
+		}
+	}
 	// the library items of each title, looked up once per profile (a
 	// profile sees the episodes its limits allow)
 	type title struct {
@@ -711,6 +717,9 @@ func (p *ProgressStore) SeedLibrary(ctx context.Context) error {
 	for _, r := range all {
 		user, ok := ids[r.uid]
 		if !ok {
+			continue
+		}
+		if _, ok := has[r.e.Kind][int64(r.e.TMDBID)]; !ok {
 			continue
 		}
 		k := title{user, r.e.Kind, r.e.TMDBID}

@@ -181,8 +181,10 @@ func (h *hooks) dropDeleted(ctx context.Context) {
 const continueCards = 40
 
 // homeContinue: home.continue, {} → {cards}: the titles the header's
-// profile was watching online, newest first, from the stored snapshot
-// alone (no Lampac or TMDB call fits the core's 500 ms). A title saved
+// profile was watching online, newest first, from the stored snapshot (no
+// Lampac or TMDB call fits the core's 500 ms). The one thing asked outside
+// is which titles the library has, in a few calls for all of them together
+// and with a time limit (online.Continue). A title saved
 // without a snapshot is left out; each card is gated by the header's
 // maxRating (an unrated title is left out for a limited profile). None
 // for a kid or without a profile, and none while «Смотреть онлайн» is
