@@ -10,7 +10,7 @@
 // plays it, and «Моя отметка · С1 Э2 0:43» (the profile's own
 // mark, which the Family's watching wrote over) restores that mark and plays
 // from it.
-import { ApiError, clock, langBadge, languageName, ui, useUser } from '@antresol/addon-sdk'
+import { ApiError, clock, Icon, langBadge, languageName, ui, useUser } from '@antresol/addon-sdk'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { onlineBrowse, onlineProgress, onlineSources, restoreOwn } from './api'
@@ -800,11 +800,7 @@ function Choices({
                 </span>
               )}
               <span className={styles.check} aria-hidden>
-                {on && (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m5 12.5 4.5 4.5L19 7.5" />
-                  </svg>
-                )}
+                {on && <Icon name="check" size={16} strokeWidth={2.6} />}
               </span>
             </button>
           )

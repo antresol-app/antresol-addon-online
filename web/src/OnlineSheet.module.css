@@ -36,7 +36,7 @@
   width: 0;
   border-radius: var(--r-xs);
   background: var(--label-2);
-  animation: fill 15s var(--ease-out) forwards;
+  animation: fill 15s var(--ease-out) forwards; /* ds-allow: the server's 15 s, not a transition */
 }
 @keyframes fill {
   to {
@@ -174,7 +174,7 @@
   grid-area: check;
   display: grid;
   place-items: center;
-  width: 16px;
+  width: var(--icon-xs);
   color: var(--accent);
 }
 .resume {
