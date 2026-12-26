@@ -122,9 +122,12 @@ func sayNoCaptions(body []byte) bool {
 }
 
 // rewriteLines goes through the lines of body: tags with URI attributes
-// and URI lines go through f, everything is handed to emit in order
-// (line endings as they were); a master playlist that says nothing of closed
-// captions gets CLOSED-CAPTIONS=NONE on its variants. emit false stops.
+// and URI lines go through f (resolved against base), everything is handed
+// to emit in order. Comments, tags, their other attributes and the line
+// endings stay as they are, but for the variants of a master that says
+// nothing of closed captions (CLOSED-CAPTIONS=NONE is added). A URI that is
+// not http(s) is dropped: the line becomes a bare "#" (a URI attribute
+// becomes empty). emit false stops.
 func rewriteLines(body []byte, base *url.URL, f uriFunc, emit func(s string) bool) {
 	noCC := sayNoCaptions(body)
 	proxied := func(ref string) (string, bool) {
@@ -237,22 +240,6 @@ func measureM3U8(body []byte, base *url.URL, sizeOf func(abs *url.URL, raw strin
 		return "", ok
 	}, func(s string) bool { size += len(s); return uris <= maxPlaylistURIs && size <= maxRewritten })
 	return uris, size
-}
-
-// rewriteM3U8 makes an upstream HLS playlist point at the proxy: every
-// URI line and every URI="…" attribute is resolved against base and
-// replaced by sign(abs) (a <Proxy.Base>… path), with ?mk= when mk is
-// set (AVPlayer and AirPlay fetch them without the app's headers).
-// Comments, tags, their other attributes and the line endings stay as
-// they are, but for the variants of a master that says nothing of closed
-// captions (CLOSED-CAPTIONS=NONE is added). A URI that is not http(s) is dropped: the line becomes a bare
-// "#" (a URI attribute becomes empty).
-func rewriteM3U8(body string, base *url.URL, sign func(abs string) string, mk string) string {
-	q := mkQuery(mk)
-	var b strings.Builder
-	rewriteLines([]byte(body), base, func(_ *url.URL, raw string) (string, bool) { return sign(raw) + q, true },
-		func(s string) bool { b.WriteString(s); return true })
-	return b.String()
 }
 
 func mkQuery(mk string) string {

@@ -130,15 +130,6 @@ func (s semaphore) acquire(ctx context.Context) error {
 	}
 }
 
-func (s semaphore) tryAcquire() bool {
-	select {
-	case s <- struct{}{}:
-		return true
-	default:
-		return false
-	}
-}
-
 func (s semaphore) release() { <-s }
 
 // convSlots are the server's ffmpeg subtitle conversions.

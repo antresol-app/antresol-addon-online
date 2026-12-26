@@ -299,7 +299,9 @@ func TestLampacCallsPerUser(t *testing.T) {
 func TestSubtitleConversionsCapped(t *testing.T) {
 	s := &Subs{Dir: t.TempDir(), FFmpeg: filepath.Join(t.TempDir(), "no-ffmpeg")}
 	for range maxConversions {
-		if !convSlots.tryAcquire() {
+		select {
+		case convSlots <- struct{}{}:
+		default:
 			t.Fatal("slots taken")
 		}
 	}

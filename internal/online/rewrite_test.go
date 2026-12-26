@@ -12,6 +12,16 @@ func testSign(abs string) string {
 	return "/api/online/s/S/" + base64.RawURLEncoding.EncodeToString([]byte(abs))
 }
 
+// rewriteM3U8 is rewriteLines over a whole playlist, as the proxy signs it:
+// every URI replaced by sign(abs), with ?mk= when mk is set.
+func rewriteM3U8(body string, base *url.URL, sign func(abs string) string, mk string) string {
+	q := mkQuery(mk)
+	var b strings.Builder
+	rewriteLines([]byte(body), base, func(_ *url.URL, raw string) (string, bool) { return sign(raw) + q, true },
+		func(s string) bool { b.WriteString(s); return true })
+	return b.String()
+}
+
 // unsign decodes a testSign path (with an optional ?mk=) back to its URL.
 func unsign(t *testing.T, p string) (string, string) {
 	t.Helper()
