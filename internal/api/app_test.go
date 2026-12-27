@@ -430,7 +430,7 @@ func TestApp_Step_MarksLastChoices(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("run: %d %s", w.Code, w.Body)
 	}
-	e.putApp(t, admin, a.Play.Session, `"positionMs":1000,"durationMs":100000`)
+	e.putApp(t, admin, a.Play.Session, `"positionMs":10000,"durationMs":100000`)
 	src = e.step(t, call("movie", 438631, "", ""))
 	if !src.Rows[0].Current {
 		t.Fatalf("source not marked: %+v", src)
@@ -754,7 +754,7 @@ func TestApp_Step_PickLevel(t *testing.T) {
 	if w.Code != 200 || a.Play == nil {
 		t.Fatalf("run: %d %s", w.Code, w.Body)
 	}
-	body := `{"way":"watch","session":"` + a.Play.Session + `","kind":"movie","tmdbId":2,"positionMs":1000,"durationMs":100000}`
+	body := `{"way":"watch","session":"` + a.Play.Session + `","kind":"movie","tmdbId":2,"positionMs":10000,"durationMs":100000}`
 	if w := e.do("PUT", app+"/progress", body, admin); w.Code != 204 {
 		t.Fatalf("save: %d %s", w.Code, w.Body)
 	}
@@ -770,7 +770,7 @@ func TestApp_Run_QuickRememberedSourceGone(t *testing.T) {
 	e.step(t, call("series", 1396, "", "")) // the title's sources are known now
 	remember := func(source string) {
 		t.Helper()
-		body := `{"kind":"series","tmdbId":1396,"season":1,"episode":1,"positionMs":1000,"durationMs":100000,"source":"` + source + `","voice":"Дубляж"}`
+		body := `{"kind":"series","tmdbId":1396,"season":1,"episode":1,"positionMs":10000,"durationMs":100000,"source":"` + source + `","voice":"Дубляж"}`
 		if w := e.do("PUT", "/api/addons/online/x/progress", body, admin); w.Code != 204 {
 			t.Fatalf("remember: %d %s", w.Code, w.Body)
 		}
@@ -788,15 +788,15 @@ func TestApp_Run_QuickRememberedSourceGone(t *testing.T) {
 func TestApp_Run_QuickKeepsVoice(t *testing.T) {
 	e := newAppEnv(t)
 	e.step(t, call("series", 1396, "", ""))
-	body := `{"kind":"series","tmdbId":1396,"season":1,"episode":1,"positionMs":1000,"durationMs":100000,"source":"beta","voice":"Многоголосый","quality":"720p"}`
+	body := `{"kind":"series","tmdbId":1396,"season":1,"episode":1,"positionMs":10000,"durationMs":100000,"source":"beta","voice":"Многоголосый","quality":"720p"}`
 	if w := e.do("PUT", "/api/addons/online/x/progress", body, admin); w.Code != 204 {
 		t.Fatalf("remember: %d %s", w.Code, w.Body)
 	}
 	a, w := e.run(t, call("series", 1396, "", `,"quick":true`), admin)
-	if w.Code != 200 || a.Play == nil || a.Play.StartSec != 1 {
+	if w.Code != 200 || a.Play == nil || a.Play.StartSec != 10 {
 		t.Fatalf("quick: %d %s", w.Code, w.Body)
 	}
-	put := `{"way":"watch","session":"` + a.Play.Session + `","kind":"series","tmdbId":1396,"positionMs":2000,"durationMs":100000}`
+	put := `{"way":"watch","session":"` + a.Play.Session + `","kind":"series","tmdbId":1396,"positionMs":20000,"durationMs":100000}`
 	if w := e.do("PUT", app+"/progress", put, admin); w.Code != 204 {
 		t.Fatalf("save: %d %s", w.Code, w.Body)
 	}
@@ -958,7 +958,7 @@ func TestApp_Progress(t *testing.T) {
 	// the episode after it, as the source lists it: none after the only episode of this voice
 	// (the last episode of the list is «last»: Continue does not offer a next one)
 	// another profile's use of the session does not record under it: it falls back to the body
-	other := `{"way":"watch","session":"` + a.Play.Session + `","kind":"series","tmdbId":1396,"season":2,"episode":1,"positionMs":1000,"durationMs":100000}`
+	other := `{"way":"watch","session":"` + a.Play.Session + `","kind":"series","tmdbId":1396,"season":2,"episode":1,"positionMs":10000,"durationMs":100000}`
 	if w := put(mama, other); w.Code != 204 {
 		t.Fatalf("other profile: %d %s", w.Code, w.Body)
 	}
@@ -1071,7 +1071,7 @@ func TestApp_Close(t *testing.T) {
 		t.Fatalf("closed twice: %d %s", w.Code, w.Body)
 	}
 	// the session's memory went with it: a late position keeps the entry's choices (none: empty)
-	late := `{"way":"watch","session":"` + a.Play.Session + `","kind":"movie","tmdbId":438631,"positionMs":1000,"durationMs":100000}`
+	late := `{"way":"watch","session":"` + a.Play.Session + `","kind":"movie","tmdbId":438631,"positionMs":10000,"durationMs":100000}`
 	if w := e.do("PUT", app+"/progress", late, admin); w.Code != 204 {
 		t.Fatalf("late position: %d %s", w.Code, w.Body)
 	}

@@ -1,3 +1,8 @@
+## 0.2.9
+
+- A source that gives the first seconds of a film and refuses the rest is recognised before the player opens: the first eight segments are checked, not one.
+- A film that broke off in its first five seconds is not taken for one you have begun.
+
 ## 0.2.8
 
 - A source that cannot open its stream is not suggested for ten minutes either, so what the Play button says is what plays.

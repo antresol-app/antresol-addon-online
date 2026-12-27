@@ -348,6 +348,20 @@ func (p *ProgressStore) save(ctx context.Context, u User, e Entry, mode mirrorMo
 	return nil
 }
 
+// Has reports whether profile u has a place in the movie or episode.
+func (p *ProgressStore) Has(ctx context.Context, u User, kind string, tmdbID, season, episode int) (bool, error) {
+	if kind == "movie" {
+		season, episode = 0, 0
+	}
+	var n int
+	err := p.DB.QueryRowContext(ctx, `SELECT count(*) FROM online_progress WHERE user_uid=? AND kind=? AND tmdb_id=? AND season=? AND episode=?`,
+		u.UID, kind, tmdbID, season, episode).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("online progress: %w", err)
+	}
+	return n > 0, nil
+}
+
 // markInLibrary records that the entry's position as of at reached the
 // library (a newer save since keeps its own flag).
 func (p *ProgressStore) markInLibrary(ctx context.Context, uid string, e Entry, at time.Time) error {

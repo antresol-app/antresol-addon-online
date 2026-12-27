@@ -53,6 +53,10 @@ func (a *API) saveProgress(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// minPlaceMs is how far a movie or an episode must have played for its first
+// save to make a place to go on from.
+const minPlaceMs = 5_000
+
 // saveEntry records a position of u's history (behind the kid and rating
 // gate of the title).
 func (a *API) saveEntry(ctx context.Context, profile online.User, in progressRequest) error {
@@ -62,6 +66,14 @@ func (a *API) saveEntry(ctx context.Context, profile online.User, in progressReq
 	t, err := a.d.Online.Gate(ctx, u, in.Kind, in.TMDBID)
 	if err != nil {
 		return err
+	}
+	if in.PositionMs < minPlaceMs && in.DurationMs > 0 {
+		// a stream that broke off at its start is no title begun: only a place
+		// there already moves back this far
+		had, err := a.d.Progress.Has(ctx, u, in.Kind, in.TMDBID, in.Season, in.Episode)
+		if err != nil || !had {
+			return err
+		}
 	}
 	var at time.Time
 	if in.UpdatedAt != nil {

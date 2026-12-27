@@ -104,7 +104,7 @@ func TestProgress_PosterThroughCoreImages(t *testing.T) {
 			return "0123456789abcdef0123456789abcdef01234567.jpg", nil
 		}
 	})
-	body := `{"kind":"movie","tmdbId":3,"positionMs":1000,"durationMs":100000}`
+	body := `{"kind":"movie","tmdbId":3,"positionMs":10000,"durationMs":100000}`
 	if w := e.do("PUT", "/api/addons/online/x/progress", body, mama); w.Code != 204 {
 		t.Fatalf("put: %d %s", w.Code, w.Body)
 	}
@@ -317,5 +317,27 @@ func TestProgressOwnRoutes(t *testing.T) {
 	e.enabled.Store(false)
 	if w := e.do("POST", "/api/addons/online/x/progress/own", `{"kind":"series","tmdbId":3}`, mama); w.Code != 404 {
 		t.Errorf("off: %d %s", w.Code, w.Body)
+	}
+}
+
+// A stream that broke off at its start leaves no place; one already there
+// moves back.
+func TestProgress_BrokenStartIsNoPlace(t *testing.T) {
+	e := newAppEnv(t)
+	save := func(ms string) {
+		t.Helper()
+		w := e.do("PUT", "/api/addons/online/x/progress", `{"kind":"movie","tmdbId":3,"positionMs":`+ms+`,"durationMs":100000,"source":"alpha"}`, admin)
+		if w.Code != 204 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	save("588")
+	if n := len(e.saved(t, admin, "movie", 3).Entries); n != 0 {
+		t.Fatalf("%d entries after a broken start", n)
+	}
+	save("6000")
+	save("0")
+	if en := e.saved(t, admin, "movie", 3).Entries; len(en) != 1 || en[0].PositionMs != 0 {
+		t.Fatalf("back to the start: %+v", en)
 	}
 }

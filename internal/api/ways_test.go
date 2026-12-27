@@ -165,7 +165,7 @@ func TestWays_Remembered(t *testing.T) {
 			t.Fatal(w.Code, w.Body)
 		}
 	}
-	save(`{"kind":"series","tmdbId":1396,"season":1,"episode":1,"positionMs":1,"durationMs":100,"source":"beta","voice":"Многоголосый"}`)
+	save(`{"kind":"series","tmdbId":1396,"season":1,"episode":1,"positionMs":10000,"durationMs":1000000,"source":"beta","voice":"Многоголосый"}`)
 	got := e.found(t, admin, waysSeries)
 	if want := "720 Многоголосый ru multi beta"; brief(got) != want {
 		t.Fatalf("%s", brief(got))
@@ -174,7 +174,7 @@ func TestWays_Remembered(t *testing.T) {
 	if a.Play.StartSec == 0 {
 		t.Error("the place was not taken up")
 	}
-	save(`{"kind":"movie","tmdbId":438631,"positionMs":1,"durationMs":100,"source":"alpha","voice":"Многоголосый"}`)
+	save(`{"kind":"movie","tmdbId":438631,"positionMs":10000,"durationMs":1000000,"source":"alpha","voice":"Многоголосый"}`)
 	if got := e.found(t, admin, waysFilm); !strings.HasPrefix(brief(got), "0 Многоголосый ru multi alpha; 1080 Дубляж") {
 		t.Fatalf("film: %s", brief(got))
 	}

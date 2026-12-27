@@ -22,6 +22,8 @@ func refusedService(t *testing.T, status *atomic.Int32) (*Service, string) {
 			w.Write([]byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n"))
 		case strings.HasSuffix(r.URL.Path, "/v.m3u8"):
 			w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg1.ts\n#EXTINF:4,\nseg2.ts\n#EXT-X-ENDLIST\n"))
+		case strings.HasSuffix(r.URL.Path, "/late.m3u8"): // its sixth segment is refused
+			w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:4\n" + strings.Repeat("#EXTINF:4,\n/good/s.ts\n", 5) + "#EXTINF:4,\n/bad/s.ts\n"))
 		case strings.HasPrefix(r.URL.Path, "/bad/") && status.Load() != 0:
 			w.WriteHeader(int(status.Load()))
 		default:
@@ -192,3 +194,18 @@ func TestResolveFailureIsNoted(t *testing.T) {
 type failing struct{}
 
 func (failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("no answer") }
+
+// A CDN may give the first segments and refuse the next.
+func TestCheckMedia_RefusedAfterTheFirstSegments(t *testing.T) {
+	var status atomic.Int32
+	status.Store(403)
+	s, base := refusedService(t, &status)
+	late := streamOf(base, "bad", 1)
+	late.URL = base + "/x/late.m3u8"
+	if err := s.CheckMedia(context.Background(), late); !errors.Is(err, ErrSourceFailed) || !s.isRefused(offerKey{"movie", 1, "bad"}) {
+		t.Fatal(err)
+	}
+	if err := s.CheckMedia(context.Background(), streamOf(base, "good", 1)); err != nil {
+		t.Fatal(err)
+	}
+}

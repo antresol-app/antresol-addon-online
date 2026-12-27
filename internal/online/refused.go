@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,6 +31,9 @@ const (
 
 	mediaCheckTime  = 3 * time.Second
 	mediaCheckDepth = 3 // master, media playlist, segment
+	// mediaCheckSegments: a CDN that turns this server away may give the first
+	// few segments and refuse the rest.
+	mediaCheckSegments = 8
 )
 
 // refusal: the upstream status says the media is not given.
@@ -92,7 +96,8 @@ func (s *Service) isRefused(k offerKey) bool {
 	return n >= refusedTitles
 }
 
-// CheckMedia asks for the first bytes of the first segment of an HLS stream.
+// CheckMedia asks for the first bytes of the first segments of an HLS stream:
+// one, then the next ones at once.
 // It fails, and remembers the refusal, only when the source refuses them; what
 // it cannot learn in mediaCheckTime is the player's to find out.
 func (s *Service) CheckMedia(ctx context.Context, r Resolved) error {
@@ -106,19 +111,41 @@ func (s *Service) CheckMedia(ctx context.Context, r Resolved) error {
 	if site == "" {
 		site = siteOfURL(r.URL)
 	}
+	refused := func(status int) error {
+		s.noteRefused(r.Ctx)
+		s.log().Info("online: media refused", "source", r.Ctx.Source, "status", status)
+		return fmt.Errorf("%w: the media is refused, HTTP %d", ErrSourceFailed, status)
+	}
 	raw := r.URL
+	var more []*url.URL // the playlist's URIs after raw
 	for depth := range mediaCheckDepth {
 		body, base, status := s.checkRead(ctx, r, site, raw, depth == 0)
 		if refusal(status) {
-			s.noteRefused(r.Ctx)
-			s.log().Info("online: media refused", "source", r.Ctx.Source, "status", status)
-			return fmt.Errorf("%w: the media is refused, HTTP %d", ErrSourceFailed, status)
+			return refused(status)
 		}
-		next, ok := firstURI(body, base)
-		if !ok || (s.up.isLampac(next) && !s.up.isLampac(base)) { // as the proxy: a source's playlist never reaches Lampac
-			return nil
+		if body == nil {
+			if status == 0 || depth == 0 {
+				return nil
+			}
+			break // raw is media, and it is given
 		}
-		raw = next.String()
+		uris := firstURIs(body, base, mediaCheckSegments)
+		if len(uris) == 0 || slices.ContainsFunc(uris, func(u *url.URL) bool { return s.up.isLampac(u) && !s.up.isLampac(base) }) {
+			return nil // as the proxy: a source's playlist never reaches Lampac
+		}
+		raw, more = uris[0].String(), uris[1:]
+	}
+	statuses := make(chan int, len(more))
+	for _, u := range more {
+		go func() {
+			_, _, status := s.checkRead(ctx, r, site, u.String(), false)
+			statuses <- status
+		}()
+	}
+	for range more {
+		if status := <-statuses; refusal(status) {
+			return refused(status)
+		}
 	}
 	return nil
 }
@@ -164,17 +191,23 @@ func (s *Service) checkRead(ctx context.Context, r Resolved, site, raw string, r
 	return append(head, rest...), resp.Request.URL, resp.StatusCode
 }
 
-// firstURI is the first line of a playlist that is a URI.
-func firstURI(body []byte, base *url.URL) (*url.URL, bool) {
+// firstURIs are the first n lines of a playlist that are URIs.
+func firstURIs(body []byte, base *url.URL, n int) []*url.URL {
+	var out []*url.URL
 	if base == nil {
-		return nil, false
+		return nil
 	}
 	for line := range strings.Lines(string(body)) {
 		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
 			continue
 		}
 		u, _, ok := resolveURI(base, line)
-		return u, ok
+		if !ok {
+			break
+		}
+		if out = append(out, u); len(out) == n {
+			break
+		}
 	}
-	return nil, false
+	return out
 }
