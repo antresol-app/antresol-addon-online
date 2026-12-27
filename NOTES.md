@@ -1,3 +1,7 @@
+## 0.2.8
+
+- A source that cannot open its stream is not suggested for ten minutes either, so what the Play button says is what plays.
+
 ## 0.2.7
 
 - A source that lists a film but refuses its video no longer opens a player with an error: Play takes the next source by itself, and the one that refused is not suggested for half an hour. It stays in the list of sources.

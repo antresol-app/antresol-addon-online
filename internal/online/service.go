@@ -966,7 +966,7 @@ type qualityKey struct {
 // " or " URLs, then the other qualities, is probed by its first 512
 // bytes, in that order but staggered (race): an HLS playlist or an MP4
 // plays, DASH is ErrUnsupported.
-func (s *Service) Resolve(ctx context.Context, u User, ref, quality string, bypass bool) (Resolved, error) {
+func (s *Service) Resolve(ctx context.Context, u User, ref, quality string, bypass bool) (_ Resolved, err error) {
 	if !s.on() {
 		return Resolved{}, ErrOff
 	}
@@ -979,6 +979,8 @@ func (s *Service) Resolve(ctx context.Context, u User, ref, quality string, bypa
 	if err != nil || rc.File == 0 {
 		return Resolved{}, ErrBadRef
 	}
+	caller := ctx
+	defer func() { s.noteFailed(caller, rc, err) }()
 	ctx, cancel := context.WithTimeout(ctx, resolveBudget)
 	defer cancel()
 	t, err := s.title(ctx, rc.Kind, rc.TMDBID)

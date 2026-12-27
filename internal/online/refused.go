@@ -2,6 +2,7 @@ package online
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,9 @@ import (
 
 const (
 	refusedTTL = 30 * time.Minute
+	// failedTTL is the same for a source that could not open its stream: it may
+	// only have been slow.
+	failedTTL = 10 * time.Minute
 	// refusedTitles is how many titles of a source must have been refused for
 	// the source to be offered for none: one may only have lost its file.
 	refusedTitles = 2
@@ -38,7 +42,17 @@ func refusal(status int) bool {
 }
 
 // noteRefused remembers that the media of a title was refused by its source.
-func (s *Service) noteRefused(rc RefContext) {
+func (s *Service) noteRefused(rc RefContext) { s.noteFor(rc, refusedTTL) }
+
+// noteFailed remembers a source that did not open the stream of a title: not a
+// caller that went away, nor a stream no player here takes.
+func (s *Service) noteFailed(ctx context.Context, rc RefContext, err error) {
+	if ctx.Err() == nil && errors.Is(err, ErrSourceFailed) {
+		s.noteFor(rc, failedTTL)
+	}
+}
+
+func (s *Service) noteFor(rc RefContext, ttl time.Duration) {
 	if rc.Source == "" {
 		return
 	}
@@ -53,7 +67,10 @@ func (s *Service) noteRefused(rc RefContext) {
 			delete(s.refused, k)
 		}
 	}
-	s.refused[offerKey{rc.Kind, rc.TMDBID, rc.Source}] = now.Add(refusedTTL)
+	k, until := offerKey{rc.Kind, rc.TMDBID, rc.Source}, now.Add(ttl)
+	if until.After(s.refused[k]) {
+		s.refused[k] = until
+	}
 }
 
 // isRefused: the source's media was refused lately for this title, or for

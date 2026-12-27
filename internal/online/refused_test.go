@@ -145,3 +145,50 @@ func TestProxyRefusalIsNoted(t *testing.T) {
 		}
 	}
 }
+
+// A source that opens no stream at all is not offered either; a caller that
+// went away says nothing of it.
+func TestResolveFailureIsNoted(t *testing.T) {
+	var status atomic.Int32
+	s, _ := refusedService(t, &status)
+	s.init()
+	ref := func(source string) string {
+		srcs, err := s.Sources(context.Background(), adult(), "movie", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range srcs {
+			if x.ID == source {
+				lv, err := s.Browse(context.Background(), adult(), x.Ref)
+				if err != nil || len(lv.Files) == 0 {
+					t.Fatal(lv, err)
+				}
+				return lv.Files[0].Ref
+			}
+		}
+		t.Fatal("no source")
+		return ""
+	}
+	bad, good := ref("bad"), ref("good")
+	if _, err := s.Resolve(context.Background(), adult(), good, "", false); err != nil {
+		t.Fatal(err)
+	}
+	s.up.http = &http.Client{Transport: failing{}}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.Resolve(gone, adult(), bad, "", false)
+	if s.isRefused(offerKey{"movie", 1, "bad"}) {
+		t.Fatal("noted for a caller that went away")
+	}
+	if _, err := s.Resolve(context.Background(), adult(), bad, "", false); !errors.Is(err, ErrSourceFailed) {
+		t.Fatal(err)
+	}
+	if got := offered(t, s, 1); got != "good" {
+		t.Fatalf("offered: %q", got)
+	}
+	s.WaitOffers()
+}
+
+type failing struct{}
+
+func (failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("no answer") }
