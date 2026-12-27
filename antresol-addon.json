@@ -8,11 +8,11 @@
     "ru": "Смотреть онлайн: источники потокового видео для фильмов и сериалов, прогресс просмотра, внеплановые передачи ТВ-каналов",
     "en": "Watch online: streaming sources for movies and series, watch progress, extra programmes for TV channels"
   },
-  "version": "0.2.5",
+  "version": "0.2.6",
   "author": "Antresol",
   "homepage": "",
   "contract": 1,
-  "minCore": "0.8.44",
+  "minCore": "0.8.106",
   "platforms": {},
   "access": "adults",
   "helpers": [
@@ -43,6 +43,7 @@
     "helpers.status",
     "family.of",
     "family.adopt",
-    "family.recent"
+    "family.recent",
+    "ways.offers"
   ]
 }

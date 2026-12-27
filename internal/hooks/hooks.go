@@ -4,8 +4,8 @@
 // tracking scanner of kind online (tracking.scan:online), the profiles'
 // online watch states (tracking.watched), the «ТВ» titles outside the
 // library (channels.ready, channels.candidates, channels.resolve,
-// channels.release) and the Family's places (family.of, family.adopt,
-// family.recent).
+// channels.release), the Family's places (family.of, family.adopt,
+// family.recent) and what the sources offer of a title (ways.offers).
 package hooks
 
 import (
@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/antresol-app/antresol-addon-online/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-online/internal/corecopy/i18n"
@@ -31,7 +32,7 @@ import (
 // Names are the hooks Register answers (the manifest declares them).
 var Names = []string{"library.afterScan", "home.continue", "tracking.scan:online", "tracking.watched",
 	"channels.ready", "channels.candidates", "channels.resolve", "channels.release", "helpers.status",
-	"family.of", "family.adopt", "family.recent"}
+	"family.of", "family.adopt", "family.recent", "ways.offers"}
 
 // Channels are the «ТВ» titles outside the library (*online.ChannelExtras).
 type Channels interface {
@@ -71,7 +72,12 @@ type Deps struct {
 	// (*online.Service.Gate; without it every adoption fails: no place is
 	// taken unchecked).
 	Gate Gate
-	Log  *slog.Logger
+	// Ways answers ways.offers (nil: no Lampac; 204).
+	Ways Ways
+	// OfferWait is how long ways.offers waits for its lookup (0: 1.2 s, inside
+	// the server's 1.5 s).
+	OfferWait time.Duration
+	Log       *slog.Logger
 }
 
 // Register answers the hooks (Names) on m.
@@ -89,6 +95,7 @@ func Register(m *addonkit.HookMux, d Deps) {
 	m.Handle("family.of", h.familyOf)
 	m.Handle("family.adopt", h.familyAdopt)
 	m.Handle("family.recent", h.familyRecent)
+	m.Handle("ways.offers", h.waysOffers)
 }
 
 // helpersStatus answers helpers.status (contract: «helpers.status»).

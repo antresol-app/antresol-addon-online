@@ -1,3 +1,8 @@
+## 0.2.6
+
+- Play can start a title from an online source by itself: before you press it, the addon tells the server which quality and voice-over its sources have. The source and voice-over you used last for the title come first.
+- Requires core 0.8.106 or newer.
+
 ## 0.2.3
 
 - Sources that only work from a Lampa client are no longer offered: a source that answers it needs one is hidden for a day.

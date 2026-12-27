@@ -1,6 +1,7 @@
 package online
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -81,8 +82,9 @@ func ForUser(ctx context.Context, id int64) context.Context {
 
 func userOf(ctx context.Context) (int64, bool) { id, ok := ctx.Value(userKey{}).(int64); return id, ok }
 
-// userSlots caps concurrent work per profile (callsPerUser each).
+// userSlots caps concurrent work per profile (size each; 0: callsPerUser).
 type userSlots struct {
+	size int
 	mu   sync.Mutex
 	m    map[int64]chan struct{}
 	refs map[int64]int
@@ -96,7 +98,7 @@ func (u *userSlots) acquire(ctx context.Context, id int64) (release func(), err 
 	}
 	ch := u.m[id]
 	if ch == nil {
-		ch = make(chan struct{}, callsPerUser)
+		ch = make(chan struct{}, cmp.Or(u.size, callsPerUser))
 		u.m[id] = ch
 	}
 	u.refs[id]++

@@ -114,7 +114,9 @@ and the Family's `family.of`, `family.recent` and `family.adopt` (where
 the profiles the server names stopped in a title, their recent titles, and
 a profile taking a place over from another or from a TV; they read a
 profile's own records only, and the one play-ref of the app protocol is
-what a TV sends).
+what a TV sends), and `ways.offers` (what the sources would play of a title,
+with a ref `x/app/run` takes, so the apps can start the best way; it reads
+the sources' levels and the profile's place, and writes nothing).
 Permissions: `library.read`, `metadata`, `images`,
 `users.read`, `tracking`, `progress`.
 

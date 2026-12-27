@@ -126,6 +126,12 @@ type Service struct {
 	draining  map[drainKey]bool
 	offerWG   sync.WaitGroup
 
+	// the lookups of WayOffers (ways.go), by question, and each profile's one
+	// slot for them
+	wmu      sync.Mutex
+	ways     map[wayKey]*wayLook
+	waySlots userSlots
+
 	kmu   sync.Mutex
 	known map[string]bool // balancer → listed shown and non-rch by the last events naming it
 	kver  uint64          // known's revision, for the saves (under kmu)
@@ -181,6 +187,7 @@ func (s *Service) init() {
 		s.calls = newTTLCache[string, []byte](500, 2*time.Minute)
 		s.calls.limitBytes(maxCacheBytes, func(b []byte) int { return len(b) })
 		s.offerMiss = newTTLCache[offerKey, struct{}](2000, offerMissTTL)
+		s.waySlots.size = waySlotsPerUser
 		c := s.Upstream
 		if c == nil {
 			c = upstreamFor(s.L)
