@@ -113,6 +113,7 @@ func (s *Service) WayOffers(ctx context.Context, u User, q WayQuery, wait time.D
 	look.mu.Lock()
 	items := slices.Clone(look.items)
 	look.mu.Unlock()
+	items = slices.DeleteFunc(items, func(it wayItem) bool { return s.isRefused(offerKey{q.Kind, q.TMDBID, it.source}) })
 	return shapeOffers(q, u.MaxHeight, items), more
 }
 
@@ -180,7 +181,7 @@ func (s *Service) findWays(ctx context.Context, u User, q WayQuery, l *wayLook) 
 	}); err != nil {
 		return err
 	}
-	srcs = slices.Clone(srcs)
+	srcs = slices.DeleteFunc(slices.Clone(srcs), func(x Source) bool { return s.isRefused(offerKey{q.Kind, q.TMDBID, x.ID}) })
 	slices.SortStableFunc(srcs, func(a, b Source) int {
 		switch {
 		case a.ID == q.Source && b.ID != q.Source:

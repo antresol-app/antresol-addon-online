@@ -1,3 +1,7 @@
+## 0.2.7
+
+- A source that lists a film but refuses its video no longer opens a player with an error: Play takes the next source by itself, and the one that refused is not suggested for half an hour. It stays in the list of sources.
+
 ## 0.2.6
 
 - Play can start a title from an online source by itself: before you press it, the addon tells the server which quality and voice-over its sources have. The source and voice-over you used last for the title come first.

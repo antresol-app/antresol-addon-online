@@ -126,6 +126,9 @@ type Service struct {
 	draining  map[drainKey]bool
 	offerWG   sync.WaitGroup
 
+	fmu     sync.Mutex
+	refused map[offerKey]time.Time // whose media was refused → until when it is not offered (refused.go)
+
 	// the lookups of WayOffers (ways.go), by question, and each profile's one
 	// slot for them
 	wmu      sync.Mutex
@@ -197,6 +200,9 @@ func (s *Service) init() {
 		s.loadRch()
 		if s.Proxy != nil && s.Proxy.Subs == nil {
 			s.Proxy.Subs = s.Subs // before the first session opens
+		}
+		if s.Proxy != nil && s.Proxy.Refused == nil {
+			s.Proxy.Refused = s.noteRefused
 		}
 	})
 }

@@ -1,0 +1,163 @@
+package online
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// A source may answer its playlists and refuse the media they name (its CDN
+// turns this server away, for a while or for good). Such a source looks fine
+// until the player asks for the first segment, so a play checks one before it
+// is answered, and what was refused is not offered for refusedTTL. Nothing is
+// closed to the person: the source stays in the lists and may be picked.
+
+const (
+	refusedTTL = 30 * time.Minute
+	// refusedTitles is how many titles of a source must have been refused for
+	// the source to be offered for none: one may only have lost its file.
+	refusedTitles = 2
+	// refusedEarly: a refusal later in a session is a link that grew old.
+	refusedEarly = 10 * time.Minute
+
+	mediaCheckTime  = 3 * time.Second
+	mediaCheckDepth = 3 // master, media playlist, segment
+)
+
+// refusal: the upstream status says the media is not given.
+func refusal(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		return true
+	}
+	return false
+}
+
+// noteRefused remembers that the media of a title was refused by its source.
+func (s *Service) noteRefused(rc RefContext) {
+	if rc.Source == "" {
+		return
+	}
+	now := time.Now()
+	s.fmu.Lock()
+	defer s.fmu.Unlock()
+	if s.refused == nil {
+		s.refused = map[offerKey]time.Time{}
+	}
+	for k, until := range s.refused {
+		if !now.Before(until) {
+			delete(s.refused, k)
+		}
+	}
+	s.refused[offerKey{rc.Kind, rc.TMDBID, rc.Source}] = now.Add(refusedTTL)
+}
+
+// isRefused: the source's media was refused lately for this title, or for
+// refusedTitles others.
+func (s *Service) isRefused(k offerKey) bool {
+	now := time.Now()
+	s.fmu.Lock()
+	defer s.fmu.Unlock()
+	n := 0
+	for x, until := range s.refused {
+		if x.source != k.source || !now.Before(until) {
+			continue
+		}
+		if x == k {
+			return true
+		}
+		n++
+	}
+	return n >= refusedTitles
+}
+
+// CheckMedia asks for the first bytes of the first segment of an HLS stream.
+// It fails, and remembers the refusal, only when the source refuses them; what
+// it cannot learn in mediaCheckTime is the player's to find out.
+func (s *Service) CheckMedia(ctx context.Context, r Resolved) error {
+	if r.Kind != "hls" {
+		return nil // its probe read media already
+	}
+	s.init()
+	ctx, cancel := context.WithTimeout(ctx, mediaCheckTime)
+	defer cancel()
+	site := r.CookieSite
+	if site == "" {
+		site = siteOfURL(r.URL)
+	}
+	raw := r.URL
+	for depth := range mediaCheckDepth {
+		body, base, status := s.checkRead(ctx, r, site, raw, depth == 0)
+		if refusal(status) {
+			s.noteRefused(r.Ctx)
+			s.log().Info("online: media refused", "source", r.Ctx.Source, "status", status)
+			return fmt.Errorf("%w: the media is refused, HTTP %d", ErrSourceFailed, status)
+		}
+		next, ok := firstURI(body, base)
+		if !ok || (s.up.isLampac(next) && !s.up.isLampac(base)) { // as the proxy: a source's playlist never reaches Lampac
+			return nil
+		}
+		raw = next.String()
+	}
+	return nil
+}
+
+// checkRead reads raw as the proxy would: a playlist whole, of anything else
+// only the first bytes (body nil then). The root is the probe's read when it
+// was kept. Status 0: no answer.
+func (s *Service) checkRead(ctx context.Context, r Resolved, site, raw string, root bool) (body []byte, base *url.URL, status int) {
+	if root && r.root != nil {
+		select {
+		case <-r.root.done:
+			if r.root.b != nil {
+				return r.root.b, r.root.base, http.StatusOK
+			}
+		case <-ctx.Done():
+			return nil, nil, 0
+		}
+	}
+	h := r.Headers.Clone()
+	if h == nil {
+		h = http.Header{}
+	}
+	h = forSite(h, site, raw).Clone()
+	if !m3u8Path(raw) {
+		h.Set("Range", fmt.Sprintf("bytes=0-%d", probeBytes-1))
+	}
+	resp, err := s.up.get(ctx, raw, h)
+	if err != nil {
+		return nil, nil, 0
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		return nil, nil, resp.StatusCode
+	}
+	head := make([]byte, probeBytes)
+	n, _ := io.ReadFull(resp.Body, head)
+	head = head[:n]
+	if !isPlaylist(head) {
+		return nil, nil, resp.StatusCode
+	}
+	// the first URI is near the top: no need of the rest
+	rest, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	return append(head, rest...), resp.Request.URL, resp.StatusCode
+}
+
+// firstURI is the first line of a playlist that is a URI.
+func firstURI(body []byte, base *url.URL) (*url.URL, bool) {
+	if base == nil {
+		return nil, false
+	}
+	for line := range strings.Lines(string(body)) {
+		if line = strings.TrimSpace(line); line == "" || line[0] == '#' {
+			continue
+		}
+		u, _, ok := resolveURI(base, line)
+		return u, ok
+	}
+	return nil, false
+}

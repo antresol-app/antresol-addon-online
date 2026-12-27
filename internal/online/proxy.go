@@ -91,6 +91,9 @@ type Proxy struct {
 	// Subs converts the subtitles a play answer did not wait for, on
 	// their first fetch (nil: the Service's Subs).
 	Subs *Subs
+	// Refused is told of a stream whose media the source refused while its
+	// session was new (nil: the Service's).
+	Refused func(RefContext)
 	// Base is the client path the sessions are under, ending in "/"
 	// ("": StreamBase). Every URL the proxy hands out (play URLs,
 	// subtitles, the URIs of rewritten playlists) is <Base><sid>/….
@@ -608,6 +611,9 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, sid, blob string) 
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusPartialContent:
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		if !m3u8 && p.Refused != nil && p.now().Sub(s.created) < refusedEarly {
+			p.Refused(s.r.Ctx)
+		}
 		expired(w, r)
 		return
 	case http.StatusRequestedRangeNotSatisfiable:

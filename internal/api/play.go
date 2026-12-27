@@ -162,6 +162,9 @@ func (a *API) startPlay(ctx context.Context, u online.User, in playRequest) (sta
 	if err != nil {
 		return started{}, err
 	}
+	if err := svc.CheckMedia(ctx, res); err != nil {
+		return started{}, err
+	}
 	res.Took = time.Since(began)
 	var warmSubs func()
 	res.Subtitles, warmSubs = svc.PlaySubtitles(ctx, res)
