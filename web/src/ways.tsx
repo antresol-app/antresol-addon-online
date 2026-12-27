@@ -6,6 +6,7 @@
 import { useUser, type ItemDetail } from '@antresol/addon-sdk'
 import { useCallback, useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import { ID, onlineAvailable, onlineSources } from './api'
+import { StartOffer, type WayOffer } from './offer'
 import { OnlineSheet } from './OnlineSheet'
 import { usePendingRetry } from './pendingProgress'
 
@@ -108,13 +109,14 @@ export function useAvailable(t: { kind: string; tmdbId: number }): boolean | nul
 const kindOf = (kind: string): 'movie' | 'series' | null => (kind === 'movie' || kind === 'series' ? kind : null)
 
 /**
- * The way's `run`: the picker as the sheet the app draws until it closes
- * (nothing for a title without a TMDB id).
+ * The way's `run`: an offer is started as it is; else the picker as the sheet
+ * the app draws until it closes (nothing for a title without a TMDB id).
  */
-export function runWay(item: ItemDetail, close: () => void): ReactElement | undefined {
+export function runWay(item: ItemDetail, close: () => void, offer?: WayOffer): ReactElement | undefined {
   const kind = kindOf(item.kind)
   const tmdbId = item.tmdbId ?? 0
   if (!kind || tmdbId <= 0) return undefined
+  if (offer) return <StartOffer item={item} offer={offer} onDone={close} />
   return <OnlineSheet kind={kind} tmdbId={tmdbId} title={item.title} poster={item.poster || undefined} onClose={close} />
 }
 

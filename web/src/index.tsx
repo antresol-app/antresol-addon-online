@@ -23,6 +23,10 @@ import { prefetchAvailable, runWay, useAvailable, WarmSources } from './ways'
 // a strings key, checked here; the core resolves it
 const k = (key: Key): string => key
 
+// `offerWay`: the way of x/app whose offers (ways.offers) this entry starts
+// (core 0.8.107; an older app ignores it and never hands an offer)
+const way = { label: k('way'), icon: 'play' as const, watchWay: true as const, offerWay: 'watch', useAvailable, run: runWay }
+
 registerAddon(ID, {
   routes: [
     // «Смотреть онлайн» over the whole window, like the core's players
@@ -33,7 +37,7 @@ registerAddon(ID, {
   manageTiles: [{ label: k('settings.title'), icon: 'globe', tint: 'teal', group: 'downloads', to: 'settings', admin: true }],
   // the way id is `online:way` (`<addonId>:<label>`): what a remembered way and
   // `?way=` name; `run` returns the picker the app draws until it closes
-  itemActions: [{ label: k('way'), icon: 'play', watchWay: true, useAvailable, run: runWay }],
+  itemActions: [way],
   // under the action row of an item's and a title's page: draws nothing
   itemPanels: [{ element: WarmSources }],
   // the guide's online sources: their name, their place on the core's scale

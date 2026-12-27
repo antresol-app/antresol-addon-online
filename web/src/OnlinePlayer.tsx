@@ -20,6 +20,7 @@ import { ID, onlinePlay, onlineProgress, onlineSource, onlineSources, onlineStop
 import { descend, episodeSubtitle, fileVoice, OnlineSheet, playPath, type Descended, type OnlinePlayState } from './OnlineSheet'
 import sheet from './OnlineSheet.module.css'
 import styles from './OnlinePlayer.module.css'
+import { takeOpened } from './offer'
 import { flushPending, saveOnline, usePendingRetry } from './pendingProgress'
 import { useT } from './i18n'
 import { setTitle as setWindowTitle } from './title'
@@ -243,18 +244,25 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
   )
 
   const start = useCallback(
-    (_f: MediaFile, body: PlayRequest) =>
-      onlinePlay({
-        ref: state.ref,
-        quality: typeof body.quality === 'string' ? body.quality : quality.current,
-        startSec: body.startSec,
-        caps: body.caps,
-        replaceSession: body.replaceSession,
-        refresh: body.refresh,
-      }).then((answer) => {
+    (_f: MediaFile, body: PlayRequest) => {
+      const asked = typeof body.quality === 'string' ? body.quality : quality.current
+      // the first play of an offer: its stream is already open
+      const ready = body.replaceSession || body.refresh ? null : takeOpened(state.ref, asked)
+      const play = ready
+        ? Promise.resolve(ready)
+        : onlinePlay({
+            ref: state.ref,
+            quality: asked,
+            startSec: body.startSec,
+            caps: body.caps,
+            replaceSession: body.replaceSession,
+            refresh: body.refresh,
+          })
+      return play.then((answer) => {
         setSendRef(answer.sendRef || undefined)
         return answer
-      }),
+      })
+    },
     [state.ref],
   )
   // «Продолжить на TV»: this episode or film, from where it is now; a film is sent without season and episode
