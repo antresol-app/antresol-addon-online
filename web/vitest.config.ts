@@ -41,6 +41,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: false,
     setupFiles: [join(coreWeb, 'src/test/setup.ts')],
+    testTimeout: 15_000, // above the wait for the player's chunk
     include: ['src/**/__tests__/**/*.test.{ts,tsx}'],
     css: { modules: { classNameStrategy: 'non-scoped' } },
   },

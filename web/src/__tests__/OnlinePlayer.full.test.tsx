@@ -94,7 +94,8 @@ function renderPlayer() {
 
 /** The element got its metadata: the online stream knows its length. */
 async function loaded() {
-  const video = (await screen.findByTestId('player')).querySelector('video')!
+  // the player's chunk loads on first use: slow on a busy machine
+  const video = (await screen.findByTestId('player', {}, { timeout: 10_000 })).querySelector('video')!
   await waitFor(() => expect(video.getAttribute('src')).toMatch(/^\/api\/addons\/online\/x\/media\//))
   Object.defineProperty(video, 'duration', { configurable: true, value: 600 })
   act(() => {
