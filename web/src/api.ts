@@ -60,6 +60,12 @@ export const onlineStop = (session: string, keepalive = false): Promise<void> =>
   keepalive ? leaving('DELETE', `media/${encodeURIComponent(session)}`, {}) : api.del<void>(`media/${encodeURIComponent(session)}`)
 export const onlineProgress = (kind: 'movie' | 'series', tmdbId: number, signal?: AbortSignal) =>
   api.get<OnlineProgress>(`progress${qs({ kind, tmdbId })}`, signal)
+/** The one of a source's voices the profile goes on with in the series ('': none of them, no habit, an older server). */
+export const onlineHabit = (tmdbId: number, voices: string[], signal?: AbortSignal) => {
+  const p = new URLSearchParams({ kind: 'series', tmdbId: String(tmdbId) })
+  for (const v of voices) p.append('voice', v)
+  return api.get<{ voice?: string }>(`habit?${p}`, signal).then((r) => r.voice ?? '')
+}
 /**
  * «Моя отметка»: what a Family wrote over the profile's own place
  * in this title goes back to it (the place it went back to). A 409 «Своего места

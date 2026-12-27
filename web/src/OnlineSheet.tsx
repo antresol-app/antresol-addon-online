@@ -13,7 +13,7 @@
 import { ApiError, clock, Icon, langBadge, languageName, ui, useUser } from '@antresol/addon-sdk'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { onlineBrowse, onlineProgress, onlineSources, restoreOwn } from './api'
+import { onlineBrowse, onlineHabit, onlineProgress, onlineSources, restoreOwn } from './api'
 import { hasPending } from './pendingProgress'
 import styles from './OnlineSheet.module.css'
 import { tr, useT } from './i18n'
@@ -42,6 +42,9 @@ export interface OnlinePlayState {
   /** 0 for a movie. */
   season: number
   episode: number
+  /** The voice was picked by hand; the voices there were (for the series' voice memory). */
+  byHand?: boolean
+  voices?: string[]
   /** The source id and voice name (remembered with the progress). */
   source: string
   voice: string
@@ -125,6 +128,36 @@ export async function descend(ref: string, want: Wanted, signal?: AbortSignal): 
   }
   return { level: lv, seasons }
 }
+
+/**
+ * `descend` for an episode the profile has not begun: the voice it goes on
+ * with in the series, where the source has it and that voice has the episode
+ * (`after`: one after `episode`, which was watched to the end); else as
+ * `descend`. `habit` names the voice when it was taken.
+ */
+export async function descendToHabit(
+  tmdbId: number,
+  ref: string,
+  want: Wanted & { episode?: number; after?: boolean },
+  signal?: AbortSignal,
+): Promise<Descended & { habit?: string }> {
+  const d = await descend(ref, want, signal)
+  const names = voicesOf(d).map((v) => v.name)
+  if (names.length === 0) return d
+  const habit = await onlineHabit(tmdbId, names, signal).catch(() => '')
+  if (!habit) return d
+  const it = habit === voicesOf(d).find((v) => v.active)?.name ? d : await descend(ref, { ...want, voice: habit }, signal)
+  const { episode, after } = want
+  const lacks =
+    it.level.level === 'episodes' &&
+    episode !== undefined &&
+    episode > 0 &&
+    !(it.level.episodes ?? []).some((e) => !e.unsupported && (after ? e.episode > episode : e.episode === episode))
+  return lacks ? d : { ...it, habit }
+}
+
+/** An episode the profile has not begun: no position of it, or watched to the end. */
+export const notBegun = (entries: OnlineEntry[], season: number, episode: number) => entryOf(entries, season, episode)?.finished !== false
 
 /** The voices to show: the level's own, else those of its seasons level. */
 export const voicesOf = (d: Descended | null): OnlineChoice[] => (d?.level.voices?.length ? d.level.voices : (d?.seasons?.voices ?? []))
@@ -297,6 +330,7 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
     }
   }, [])
   const browseAc = useRef<AbortController | null>(null)
+  const byHand = useRef(false)
   const seasonsRef = useRef<OnlineLevel | undefined>(undefined)
   const last = progress?.last ?? null
   const entries = useMemo(() => progress?.entries ?? [], [progress])
@@ -369,13 +403,13 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
 
   /** Goes down `ref`, keeping the voice, season and episode asked for where the source has them. */
   const open = useCallback(
-    (ref: string, want: Wanted & { episode?: number; file?: string; keepSeasons?: boolean; exact?: boolean }) => {
+    (ref: string, want: Wanted & { episode?: number; file?: string; keepSeasons?: boolean; exact?: boolean; habit?: boolean; after?: boolean }) => {
       browseAc.current?.abort()
       const ac = new AbortController()
       browseAc.current = ac
       setBrowse({ status: 'loading' })
       const above = want.keepSeasons ? seasonsRef.current : undefined
-      descend(ref, want, ac.signal).then(
+      ;(want.habit ? descendToHabit(tmdbId, ref, want, ac.signal) : descend(ref, want, ac.signal)).then(
         (got) => {
           if (ac.signal.aborted) return
           // a season or voice of an episodes level answers with episodes only: the seasons stay
@@ -403,7 +437,7 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
         (e: unknown) => !ac.signal.aborted && setBrowse({ status: 'error', message: browseError(e) }),
       )
     },
-    [entries],
+    [entries, tmdbId],
   )
 
   // A source chosen (or preselected): browse it with the remembered choices.
@@ -412,11 +446,18 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
   useEffect(() => {
     if (!src) return
     const same = last && last.source === src.id
+    byHand.current = false
+    const season = at ? at.season : same || kind === 'series' ? last?.season : undefined
+    const episode = at ? at.episode : last?.episode
+    // a new episode starts in the series' habitual voice
+    const habit = kind === 'series' && notBegun(entries, season ?? 0, episode ?? 0)
     open(src.ref, {
       voice: last?.voice || undefined,
-      season: at ? at.season : same || kind === 'series' ? last?.season : undefined,
-      episode: at ? at.episode : last?.episode,
+      season,
+      episode,
       exact: Boolean(at),
+      habit,
+      after: habit && !at && Boolean(entryOf(entries, season ?? 0, episode ?? 0)),
     })
     // a new source only; the remembered choices are read once with it
   }, [src?.id])
@@ -513,6 +554,8 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
     if (!item || item.unsupported || !src) return
     const state: OnlinePlayState = {
       ref: item.ref,
+      byHand: byHand.current,
+      voices: voices.length > 0 ? voices.map((v) => v.name) : [...new Set(files.map(fileVoice))],
       quality: qualities.includes(quality) ? quality : '',
       title,
       subtitle: lv?.level === 'episodes' ? episodeSubtitle(season, episodeNo) : undefined,
@@ -529,6 +572,7 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
   }
 
   const chooseVoice = (name: string) => {
+    byHand.current = true
     if (lv?.level === 'movie' && voices.length === 0) return setFileRef(files.find((f) => fileVoice(f) === name)?.ref ?? '')
     const v = voices.find((x) => x.name === name)
     if (v && !v.active) open(v.ref, { voice: name, season, episode: episodeNo, keepSeasons: true })

@@ -17,7 +17,7 @@ import { core, ui, useUser, yieldSession, type MediaFile, type PlayerProps, type
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ID, onlinePlay, onlineProgress, onlineSource, onlineSources, onlineStop } from './api'
-import { descend, episodeSubtitle, fileVoice, OnlineSheet, playPath, type Descended, type OnlinePlayState } from './OnlineSheet'
+import { descend, descendToHabit, episodeSubtitle, fileVoice, notBegun, OnlineSheet, playPath, voicesOf, type Descended, type OnlinePlayState } from './OnlineSheet'
 import sheet from './OnlineSheet.module.css'
 import styles from './OnlinePlayer.module.css'
 import { takeOpened } from './offer'
@@ -50,17 +50,21 @@ export async function resumeChoice(kind: Kind, tmdbId: number, season: number, e
   const last = prog.last
   if (!last?.source) throw new Error('nothing remembered')
   const want = kind === 'series' ? { s: season || last.season, e: episode || last.episode } : { s: 0, e: 0 }
-  const wanted = { voice: last.voice || undefined, season: want.s }
+  const wanted = { voice: last.voice || undefined, season: want.s, episode: want.e }
+  // an episode not begun starts in the series' habitual voice
+  const fresh = kind === 'series' && notBegun(prog.entries ?? [], want.s, want.e)
+  const goDown = (ref: string): Promise<Descended & { habit?: string }> =>
+    fresh ? descendToHabit(tmdbId, ref, wanted, signal) : descend(ref, wanted, signal)
   let src: OnlineSource | undefined
-  let d: Descended
+  let d: Descended & { habit?: string }
   try {
     src = await onlineSource(kind, tmdbId, last.source, signal)
-    d = await descend(src.ref, wanted, signal)
+    d = await goDown(src.ref)
   } catch (e) {
     if (signal?.aborted) throw e
     src = (await onlineSources(kind, tmdbId, signal)).find((s) => s.id === last.source)
     if (!src) throw new Error('source gone')
-    d = await descend(src.ref, wanted, signal)
+    d = await goDown(src.ref)
   }
   const lv = d.level
   if (kind === 'movie') {
@@ -77,12 +81,14 @@ export async function resumeChoice(kind: Kind, tmdbId: number, season: number, e
       episode: 0,
       source: src.id,
       voice: active || fileVoice(f),
+      voices: files.map(fileVoice),
       episodes: [],
     }
   }
   if (lv.level !== 'episodes') throw new Error('not a season')
   const active = voicesActive(d)
-  if (last.voice && active && active !== last.voice) throw new Error('voice gone')
+  const voice = d.habit || last.voice
+  if (voice && active && active !== voice) throw new Error('voice gone')
   const eps = (lv.episodes ?? []).filter((x) => !x.unsupported)
   // an optimistic «next episode» may not exist in this source
   const ep = eps.find((x) => x.season === want.s && x.episode === want.e)
@@ -95,7 +101,8 @@ export async function resumeChoice(kind: Kind, tmdbId: number, season: number, e
     season: ep.season,
     episode: ep.episode,
     source: src.id,
-    voice: active || last.voice,
+    voice: active || voice,
+    voices: voicesOf(d).map((v) => v.name),
     episodes: eps.map((x) => ({ season: x.season, episode: x.episode, name: x.name, ref: x.ref })),
   }
 }
@@ -215,6 +222,8 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
           durationMs,
           source: state.source,
           voice: state.voice,
+          ...(state.byHand ? { byHand: true } : {}),
+          ...(state.voices?.length ? { voices: state.voices } : {}),
           quality: quality.current,
           ...(kind === 'series' && nextEp ? { nextSeason: nextEp.season, nextEpisode: nextEp.episode } : {}),
           ...(kind === 'series' && idx >= 0 && !nextEp ? { lastListed: true } : {}),
@@ -297,6 +306,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
             replace: true,
             state: {
               ...state,
+              byHand: false,
               ref: nextEp.ref,
               quality: quality.current,
               title,

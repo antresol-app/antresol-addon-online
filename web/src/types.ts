@@ -182,6 +182,10 @@ export interface OnlineProgressSave {
   lastListed?: boolean
   /** RFC 3339: when the position was reached (a save sent late); the server keeps the newer one. */
   updatedAt?: string
+  /** The viewer picked the voice (the server's memory of a series' voice-over). */
+  byHand?: boolean
+  /** The voices there were to choose from, when known. */
+  voices?: string[]
 }
 
 /** GET and PUT x/admin/settings (admin): «Смотреть онлайн» on or off. */

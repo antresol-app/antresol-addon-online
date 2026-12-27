@@ -18,6 +18,8 @@ export interface WayOffer {
   season?: number
   episode?: number
   caps: PlayRequest['caps']
+  /** The viewer picked this row (a newer app says so). */
+  byHand?: boolean
   fail: (error?: unknown) => void
 }
 
@@ -113,6 +115,7 @@ async function open(item: ItemDetail, offer: WayOffer, userId: number) {
     episode,
     source: r.source,
     voice,
+    byHand: Boolean(offer.byHand),
     episodes: await listed,
     startSec,
   }

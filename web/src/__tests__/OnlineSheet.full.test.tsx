@@ -99,6 +99,28 @@ describe('OnlineSheet', () => {
     expect((seen!.state as { episodes: unknown[] }).episodes).toHaveLength(3)
   })
 
+  it('a new episode preselects the series’ habitual voice; a voice tapped is picked by hand', async () => {
+    const level = (active: string) => ({
+      level: 'episodes',
+      season: 1,
+      voices: ['Дубляж', 'LostFilm'].map((name) => ({ name, active: name === active, ref: `v-${name}` })),
+      episodes: eps(1),
+    })
+    stub({
+      '/api/addons/online/x/sources': () => json({ sources: [src('alpha', 'Alpha')] }),
+      '/api/addons/online/x/habit': () => json({ voice: 'LostFilm' }),
+      'browse:src-alpha': () => json(level('Дубляж')),
+      'browse:v-LostFilm': () => json(level('LostFilm')),
+      'browse:v-Дубляж': () => json(level('Дубляж')),
+    })
+    await session.login(2)
+    renderSheet()
+    await waitFor(() => expect(screen.getByRole('radio', { name: /LostFilm/ })).toHaveAttribute('aria-checked', 'true'))
+    await userEvent.click(screen.getByRole('button', { name: 'Смотреть' }))
+    await waitFor(() => expect(seen?.pathname).toBe('/addons/online/play/series/77'))
+    expect(seen!.state).toMatchObject({ voice: 'LostFilm', byHand: false, voices: ['Дубляж', 'LostFilm'] })
+  })
+
   it('each source row shows its quality, voices and subtitles once they are known', async () => {
     stub({
       '/api/addons/online/x/sources': () => json({ sources: [src('alpha', 'Alpha'), src('beta', 'Beta')] }),

@@ -114,6 +114,7 @@ func main() {
 			Library:         core,
 			LibraryProgress: core,
 			Targets:         core,
+			Voices:          coreadapt.NewVoices(env),
 			Titles:          titles.Title,
 		})
 		if err != nil {

@@ -74,6 +74,7 @@ type API struct {
 	d        Deps
 	posters  *posters
 	sessions *appSessions
+	heard    heardPlays
 }
 
 // Register mounts the routes on mux (the addon's /api/… paths).
@@ -97,6 +98,7 @@ func Register(mux *http.ServeMux, d Deps) *API {
 	handle("GET /api/progress", on(a.getProgress))
 	handle("PUT /api/progress", on(a.saveProgress))
 	handle("POST /api/progress/own", on(a.progressOwn))
+	handle("GET /api/habit", on(a.habit))
 	handle("GET /api/available", a.available)
 	// the app protocol (app.go, app_run.go): the way as data for the native apps
 	handle("GET /api/app", on(a.appInfo))

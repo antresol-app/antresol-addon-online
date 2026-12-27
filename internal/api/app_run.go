@@ -192,21 +192,61 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref onli
 	if err != nil {
 		return ref, softErr(err), nilIf(err, softErr)
 	}
-	lv, err := svc.Browse(ctx, u, src.Ref)
+	// an episode not begun starts in the voice the profile goes on with in the
+	// series, whatever this title's last choice was; while that voice does not
+	// have it, as ever
+	choice := quickChoice{source: src, mem: mem, season: season, episode: episode, explicit: explicit}
+	if at, begun := mem.entry(season, episode); series && (!begun || at.Finished) {
+		ref, pick, taken, err := a.quickWalk(ctx, u, in, choice, true)
+		if err != nil || !pick || !taken {
+			return ref, pick, err
+		}
+	}
+	ref, pick, _, err = a.quickWalk(ctx, u, in, choice, false)
+	return ref, pick, err
+}
+
+// quickChoice is what quickRef looks for in the remembered source.
+type quickChoice struct {
+	source          online.Source
+	mem             memory
+	season, episode int
+	// explicit: the call names the episode.
+	explicit bool
+}
+
+// quickWalk goes down the source to the file. useHabit: its habitual voice's
+// tab, when it has one, is the one taken (taken says it was); a pick then says
+// that voice does not lead to the episode.
+func (a *API) quickWalk(ctx context.Context, u online.User, in appCall, c quickChoice, useHabit bool) (ref online.PlayRef, pick, taken bool, err error) {
+	svc, series, last := a.d.Online, in.Kind == "series", c.mem.last
+	mem, season, episode, explicit := c.mem, c.season, c.episode, c.explicit
+	lv, err := svc.Browse(ctx, u, c.source.Ref)
 	if err != nil {
-		return ref, softErr(err), nilIf(err, softErr)
+		return ref, softErr(err), false, nilIf(err, softErr)
 	}
 	switched := false
 	for range maxHops {
 		if lv.Level == "pick" {
-			return ref, true, nil // the person picks the match
+			return ref, true, taken, nil // the person picks the match
+		}
+		if !switched && useHabit && len(lv.Voices) > 0 {
+			if _, i := svc.Habit(ctx, u.HistoryUser().ID, in.TMDBID, online.ChoiceNames(lv.Voices)); i >= 0 {
+				switched, taken = true, true
+				if v := lv.Voices[i]; !v.Active {
+					if lv, err = svc.Browse(ctx, u, v.Ref); err != nil {
+						return ref, softErr(err), taken, nilIf(err, softErr)
+					}
+					continue
+				}
+			}
 		}
 		if !switched && last.Voice != "" {
 			if v, ok := voiceOf(lv, last.Voice); ok {
 				switched = true
 				if !v.Active {
 					if lv, err = svc.Browse(ctx, u, v.Ref); err != nil {
-						return ref, softErr(err), nilIf(err, softErr)
+						return ref, softErr(err), taken, nilIf(err, softErr)
 					}
 					continue
 				}
@@ -216,16 +256,16 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref onli
 				// may be gone): the person picks, no other is played unasked. A
 				// series' voice-over is always a tab's name; a film's is its
 				// file's, matched among the files below
-				return ref, true, nil
+				return ref, true, taken, nil
 			}
 		}
 		if lv.Level == "seasons" {
 			s, ok := seasonOf(lv, season)
 			if !ok {
-				return ref, true, nil
+				return ref, true, taken, nil
 			}
 			if lv, err = svc.Browse(ctx, u, s.Ref); err != nil {
-				return ref, softErr(err), nilIf(err, softErr)
+				return ref, softErr(err), taken, nilIf(err, softErr)
 			}
 			continue
 		}
@@ -241,14 +281,19 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref onli
 			}
 		}
 		if idx < 0 {
-			return ref, true, nil
+			return ref, true, taken, nil
 		}
-		if en, ok := mem.entry(lv.Episodes[idx].Season, lv.Episodes[idx].Episode); !explicit && ok && en.Finished && idx+1 < len(lv.Episodes) {
-			idx++ // watched to the end: the next one
+		if en, ok := mem.entry(lv.Episodes[idx].Season, lv.Episodes[idx].Episode); !explicit && ok && en.Finished {
+			switch {
+			case idx+1 < len(lv.Episodes):
+				idx++ // watched to the end: the next one
+			case taken:
+				return ref, true, taken, nil // the habitual voice has no next one yet
+			}
 		}
 		e := lv.Episodes[idx]
 		if e.Unsupported {
-			return ref, true, nil
+			return ref, true, taken, nil
 		}
 		ref = online.PlayRef{K: online.RefPlay, R: e.Ref, Q: askedQuality(last.Quality, e.Qualities)}
 		if idx+1 < len(lv.Episodes) {
@@ -256,7 +301,7 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref onli
 		} else {
 			ref.L = true
 		}
-		return ref, false, nil
+		return ref, false, taken, nil
 	case "movie":
 		idx, voiced, matched := -1, false, false
 		for i, f := range lv.Files {
@@ -273,12 +318,12 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref onli
 			}
 		}
 		if idx < 0 || (last.Voice != "" && voiced && !matched) {
-			return ref, true, nil // none to play, or the remembered voice-over is gone: the person picks
+			return ref, true, taken, nil // none to play, or the remembered voice-over is gone: the person picks
 		}
 		f := lv.Files[idx]
-		return online.PlayRef{K: online.RefPlay, R: f.Ref, Q: askedQuality(last.Quality, f.Qualities)}, false, nil
+		return online.PlayRef{K: online.RefPlay, R: f.Ref, Q: askedQuality(last.Quality, f.Qualities)}, false, taken, nil
 	}
-	return ref, true, nil
+	return ref, true, taken, nil
 }
 
 // nilIf is err unless soft says it is only a reason to pick again.

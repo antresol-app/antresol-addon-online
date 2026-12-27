@@ -31,6 +31,10 @@ type progressRequest struct {
 	// queued while the server could not take it); older than the stored
 	// entry → ignored.
 	UpdatedAt *time.Time `json:"updatedAt"`
+	// ByHand: the viewer picked the voice; Voices: the ones there were to
+	// choose from (both for the server's voice memory, voice.go).
+	ByHand bool     `json:"byHand"`
+	Voices []string `json:"voices"`
 }
 
 // saveProgress: PUT /api/progress — the online player's position (204),
@@ -80,10 +84,14 @@ func (a *API) saveEntry(ctx context.Context, profile online.User, in progressReq
 		at = *in.UpdatedAt
 	}
 	// the title as of now goes with the entry: «Продолжить» reads no TMDB
-	return a.d.Progress.Save(ctx, u, online.Entry{Kind: in.Kind, TMDBID: in.TMDBID, Season: in.Season, Episode: in.Episode,
+	err = a.d.Progress.Save(ctx, u, online.Entry{Kind: in.Kind, TMDBID: in.TMDBID, Season: in.Season, Episode: in.Episode,
 		PositionMs: in.PositionMs, DurationMs: in.DurationMs, Source: in.Source, Voice: in.Voice, Quality: in.Quality,
 		Title: t.Title, Rating: t.Rating, Year: t.Year, Poster: a.posters.name(t.Poster, in.Kind, in.TMDBID),
 		NextSeason: in.NextSeason, NextEpisode: in.NextEpisode, LastListed: in.LastListed, At: at})
+	if err == nil {
+		a.keepVoice(ctx, u, in)
+	}
+	return err
 }
 
 // getProgress: GET /api/progress?kind=movie|series&tmdbId=N — a title's

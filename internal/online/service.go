@@ -98,6 +98,8 @@ type Service struct {
 	// subtitles to WebVTT (nil: none are offered).
 	Proxy *Proxy
 	Subs  *Subs
+	// Voices is the server's voice-over memory of series (nil: none).
+	Voices VoiceMemory
 
 	once   sync.Once
 	titles *ttlCache[titleKey, TitleCtx]

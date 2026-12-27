@@ -42,6 +42,7 @@ export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
       episode: series ? ep.number : 0,
       source: provider,
       voice,
+      voices: [...new Set(ep.sources.filter((s) => s.kind === 'online' && (s.meta.providerId ?? '') === provider).map((s) => s.meta.voice ?? '').filter(Boolean))],
       episodes: list,
     }
     navigate(playPath(kind, tmdbId), { state })

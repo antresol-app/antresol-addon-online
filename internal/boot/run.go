@@ -51,6 +51,9 @@ type Config struct {
 	// Targets names the members a Family's watching is carried to
 	// (*addonkit.Client); nil: not carried.
 	Targets online.WriteTargets
+	// Voices is the server's voice-over memory (coreadapt.NewVoices); nil:
+	// none.
+	Voices online.VoiceMemory
 	// Titles reads a TMDB title for «Смотреть онлайн»
 	// (coreadapt.Titles.Title); nil: every title is unavailable.
 	Titles      func(ctx context.Context, kind string, id int) (online.TitleCtx, error)
@@ -314,7 +317,7 @@ func newOnline(c Config, conn *lampacConn, refKey, proxyKey []byte, enabled func
 	slg := lg.With("component", "online")
 	up := online.NewUpstreamClient(l)
 	return &online.Service{L: l, Refs: online.NewRefs(refKey, l.Base), Log: slg, Upstream: up, Enabled: enabled, Titles: c.Titles,
-		Prefs: prefs, SourcesBudget: conn.sourcesWait,
+		Prefs: prefs, SourcesBudget: conn.sourcesWait, Voices: c.Voices,
 		Proxy: &online.Proxy{Key: proxyKey, HTTP: up, Lampac: l, Log: slg, Base: online.StreamBase},
 		Subs:  &online.Subs{Dir: filepath.Join(c.DataDir, "subs"), FFmpeg: c.FFmpeg, HTTP: up, Lampac: l}}
 }

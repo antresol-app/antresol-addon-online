@@ -48,6 +48,10 @@ type WayQuery struct {
 	Source, Voice string
 	// Langs are the profile's audio languages, best first.
 	Langs []string
+	// New: a series' episode the profile has not begun: it starts in the voice
+	// the profile goes on with (Habit, which WayOffers asks the server for).
+	New   bool
+	Habit string
 }
 
 // wayKey is one profile's question: what its limits and choices lead the walk
@@ -60,6 +64,7 @@ type wayKey struct {
 	season, episode      int
 	advance              bool
 	source, voice, langs string
+	habit                string
 }
 
 // wayItem is a file or episode a source would play, before the viewer's
@@ -75,6 +80,7 @@ type wayItem struct {
 	ns, ne       int
 	last         bool // the source lists no episode after it
 	recalled     bool // its file is in the remembered voice-over
+	habit        bool // it is in the voice the profile goes on with
 }
 
 type wayLook struct {
@@ -95,6 +101,10 @@ func (s *Service) WayOffers(ctx context.Context, u User, q WayQuery, wait time.D
 	s.init()
 	if wait <= 0 {
 		wait = defaultWayWait
+	}
+	if q.Kind == "series" && q.New {
+		// asked with no names: only whether there is one, and which
+		q.Habit = s.habitName(ctx, u.HistoryUser().ID, q.TMDBID)
 	}
 	look := s.wayLook(ctx, u, q)
 	t := time.NewTimer(wait)
@@ -120,7 +130,7 @@ func (s *Service) WayOffers(ctx context.Context, u User, q WayQuery, wait time.D
 // wayLook is the lookup of u's question: the one going on or kept, else a new
 // one.
 func (s *Service) wayLook(ctx context.Context, u User, q WayQuery) *wayLook {
-	k := wayKey{u.ID, u.MaxRating, q.Kind, q.TMDBID, q.Season, q.Episode, q.Advance, q.Source, q.Voice, strings.Join(q.Langs, ",")}
+	k := wayKey{u.ID, u.MaxRating, q.Kind, q.TMDBID, q.Season, q.Episode, q.Advance, q.Source, q.Voice, strings.Join(q.Langs, ","), q.Habit}
 	now := time.Now()
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
@@ -257,23 +267,43 @@ func wayVoice(voices []Choice, q WayQuery) (Choice, bool) {
 }
 
 // wayItems walks one source down to what it would play: the film's files, or
-// the asked episode.
+// the asked episode, in the voice the profile goes on with where that one has
+// the episode.
 func (s *Service) wayItems(ctx context.Context, u User, q WayQuery, src Source) ([]wayItem, error) {
+	if q.Habit != "" {
+		items, taken, err := s.walkSource(ctx, u, q, src, true)
+		if err != nil || !taken || len(items) > 0 {
+			return items, err
+		}
+	}
+	items, _, err := s.walkSource(ctx, u, q, src, false)
+	return items, err
+}
+
+// walkSource goes down one source. useHabit: its habitual voice's tab, when
+// it has one, is the one taken (habit says it was).
+func (s *Service) walkSource(ctx context.Context, u User, q WayQuery, src Source, useHabit bool) (_ []wayItem, habit bool, _ error) {
 	lv, err := s.Browse(ctx, u, src.Ref)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	switched := false
 	for range 4 { // voice, season, and the voice of a season
 		if lv.Level == "pick" {
-			return nil, nil // the person picks the match
+			return nil, habit, nil // the person picks the match
 		}
 		if !switched {
-			if v, ok := wayVoice(lv.Voices, q); ok {
+			v, ok := wayVoice(lv.Voices, q)
+			if useHabit && len(lv.Voices) > 0 {
+				if _, i := s.Habit(ctx, u.HistoryUser().ID, q.TMDBID, ChoiceNames(lv.Voices)); i >= 0 {
+					v, ok, habit = lv.Voices[i], true, true
+				}
+			}
+			if ok {
 				switched = true
 				if !v.Active {
 					if lv, err = s.Browse(ctx, u, v.Ref); err != nil {
-						return nil, err
+						return nil, habit, err
 					}
 					continue
 				}
@@ -284,10 +314,10 @@ func (s *Service) wayItems(ctx context.Context, u User, q WayQuery, src Source) 
 		}
 		at := slices.IndexFunc(lv.Seasons, func(se Season) bool { return se.Number == q.Season })
 		if q.Kind != "series" || at < 0 {
-			return nil, nil
+			return nil, habit, nil
 		}
 		if lv, err = s.Browse(ctx, u, lv.Seasons[at].Ref); err != nil {
-			return nil, err
+			return nil, habit, err
 		}
 	}
 	switch {
@@ -295,17 +325,17 @@ func (s *Service) wayItems(ctx context.Context, u User, q WayQuery, src Source) 
 		at := slices.IndexFunc(lv.Episodes, func(e Episode) bool {
 			return e.Episode == q.Episode && (e.Season == q.Season || e.Season == 0)
 		})
-		if at < 0 {
-			return nil, nil
+		if at < 0 || (habit && q.Advance && at+1 >= len(lv.Episodes)) {
+			return nil, habit, nil
 		}
 		if q.Advance && at+1 < len(lv.Episodes) {
 			at++
 		}
 		e := lv.Episodes[at]
 		if e.Unsupported {
-			return nil, nil
+			return nil, habit, nil
 		}
-		it := wayItem{ref: e.Ref, qualities: e.Qualities, maxQuality: e.MaxQuality}
+		it := wayItem{ref: e.Ref, qualities: e.Qualities, maxQuality: e.MaxQuality, habit: habit}
 		if _, rc, err := s.Refs.Open(e.Ref); err == nil {
 			it.voice = rc.Voice
 		}
@@ -314,7 +344,7 @@ func (s *Service) wayItems(ctx context.Context, u User, q WayQuery, src Source) 
 		} else {
 			it.last = true
 		}
-		return []wayItem{it}, nil
+		return []wayItem{it}, habit, nil
 	case lv.Level == "movie" && q.Kind == "movie":
 		tab := ""
 		if i := slices.IndexFunc(lv.Voices, func(v Choice) bool { return v.Active }); i >= 0 {
@@ -335,9 +365,9 @@ func (s *Service) wayItems(ctx context.Context, u User, q WayQuery, src Source) 
 			out = append(out, wayItem{ref: f.Ref, voice: voice, qualities: f.Qualities, maxQuality: f.MaxQuality,
 				recalled: q.Voice != "" && FileVoice(f) == q.Voice})
 		}
-		return out, nil
+		return out, habit, nil
 	}
-	return nil, nil
+	return nil, habit, nil
 }
 
 // picture is a quality as a label names it: «1080p», «4K», «2160p HDR».
@@ -419,6 +449,8 @@ func shapeOffers(q WayQuery, maxHeight int, items []wayItem) []addonkit.Offer {
 		sameVoice := q.Voice != "" && (it.recalled || it.voice == q.Voice)
 		rem := 3
 		switch {
+		case it.habit:
+			rem = -1
 		case sameSource && (sameVoice || q.Voice == ""):
 			rem = 0
 		case sameSource:

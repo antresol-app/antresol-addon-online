@@ -40,8 +40,8 @@ func (h *hooks) waysOffers(ctx context.Context, u *addonkit.User, body json.RawM
 // wayQuery adds to what the server asks the profile's choices of the title,
 // and for a series with no episode named the one «Сразу» goes on with (the
 // first one of a series not watched).
-func (h *hooks) wayQuery(ctx context.Context, u addonkit.User, in addonkit.OffersRequest) online.WayQuery {
-	q := online.WayQuery{Kind: in.Kind, TMDBID: int(in.TMDBID), Season: in.Season, Episode: in.Episode, Langs: in.Langs}
+func (h *hooks) wayQuery(ctx context.Context, u addonkit.User, in addonkit.OffersRequest) (q online.WayQuery) {
+	q = online.WayQuery{Kind: in.Kind, TMDBID: int(in.TMDBID), Season: in.Season, Episode: in.Episode, Langs: in.Langs}
 	var entries []online.Entry
 	var last online.Last
 	if h.d.Progress != nil {
@@ -51,6 +51,7 @@ func (h *hooks) wayQuery(ctx context.Context, u addonkit.User, in addonkit.Offer
 		entries, last, _ = own.Get(ctx, u.HistoryUser(), q.Kind, q.TMDBID)
 	}
 	q.Source, q.Voice = last.Source, last.Voice
+	defer func() { q.New = newEpisode(q, entries) }()
 	if q.Kind == "movie" {
 		q.Season, q.Episode = 0, 0
 		return q
@@ -76,4 +77,18 @@ func (h *hooks) wayQuery(ctx context.Context, u addonkit.User, in addonkit.Offer
 		break
 	}
 	return q
+}
+
+// newEpisode: the asked episode of a series has not been begun (or the one
+// after the episode watched to the end is asked for).
+func newEpisode(q online.WayQuery, entries []online.Entry) bool {
+	if q.Kind != "series" {
+		return false
+	}
+	for _, e := range entries {
+		if e.Season == q.Season && e.Episode == q.Episode {
+			return e.Finished
+		}
+	}
+	return true
 }
