@@ -27,7 +27,7 @@ const (
 	maxSeen = 200_000
 	// callsPerUser: one profile's Lampac calls at a time (of maxCalls),
 	// so one profile's slow sources never hold every slot.
-	callsPerUser = 2
+	callsPerUser = 4
 	// maxConversions: ffmpeg subtitle conversions at a time, server-wide.
 	maxConversions = 2
 )

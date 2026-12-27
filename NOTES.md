@@ -1,3 +1,7 @@
+## 0.3.1
+
+- A source that does not answer no longer holds up the others: up to three are asked at a time, so the Play button knows what it can play sooner. The source you used last for the title is still asked first.
+
 ## 0.3.0
 
 - A new episode of a series starts in the voice-over you watched the last ones in, wherever you watched them: in the library or online. Needs Antresol 0.8.111; an older server works as before.

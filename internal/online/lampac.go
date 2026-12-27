@@ -55,7 +55,7 @@ var (
 const (
 	maxBody     = 4 << 20
 	callTimeout = 20 * time.Second
-	maxCalls    = 4
+	maxCalls    = 8
 	// DefaultCallTimeout is callTimeout, for «Настройки».
 	DefaultCallTimeout = callTimeout
 )
@@ -78,7 +78,7 @@ type Lampac struct {
 	Health *addonkit.HelperHealth
 
 	once   sync.Once
-	sem    chan struct{} // at most 4 calls at a time
+	sem    chan struct{} // at most maxCalls calls at a time
 	users  userSlots     // at most callsPerUser of them per profile (ForUser)
 	server atomic.Value  // the last Server header (Status)
 }

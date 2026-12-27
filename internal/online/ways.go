@@ -23,11 +23,15 @@ const (
 	// maxWaySources is how many sources one lookup asks, the remembered one
 	// first: a title has a dozen or more.
 	maxWaySources = 6
-	// waySlotsPerUser: one profile's offers ask Lampac one call at a time, of
-	// its callsPerUser, so that what the person clicks never waits for them.
-	waySlotsPerUser = 1
-	wayBudget       = 45 * time.Second
-	defaultWayWait  = 1200 * time.Millisecond
+	// waySlotsPerUser: one profile's offers walk so many sources at a time, of
+	// its callsPerUser: a source that never answers does not hold up the rest,
+	// and what the person clicks has a slot left.
+	waySlotsPerUser = callsPerUser - 1
+	// wayHeadStart is how long the remembered source is asked alone: the
+	// quickest of the others would else be what Play starts.
+	wayHeadStart   = 3 * time.Second
+	wayBudget      = 45 * time.Second
+	defaultWayWait = 1200 * time.Millisecond
 
 	wayTTL     = 5 * time.Minute
 	wayNoneTTL = time.Minute
@@ -172,10 +176,11 @@ func (s *Service) runWays(ctx context.Context, u User, q WayQuery, l *wayLook) {
 	close(l.done)
 }
 
-// findWays asks the title's sources one after another into l; an error says
-// nothing was learnt for want of an answer.
+// findWays asks the title's sources into l, waySlotsPerUser at a time, the
+// remembered one ahead of the rest; an error says nothing was learnt for want
+// of an answer.
 func (s *Service) findWays(ctx context.Context, u User, q WayQuery, l *wayLook) error {
-	// slot runs fn as this profile's one offers call at a time
+	// slot runs fn as one of this profile's offers walks
 	slot := func(fn func() error) error {
 		release, err := s.waySlots.acquire(ctx, u.ID)
 		if err != nil {
@@ -201,11 +206,15 @@ func (s *Service) findWays(ctx context.Context, u User, q WayQuery, l *wayLook) 
 		}
 		return 0
 	})
-	var failed error
-	for i, src := range srcs[:min(len(srcs), maxWaySources)] {
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		failed error
+	)
+	ask := func(i int, src Source) {
 		k := offerKey{q.Kind, q.TMDBID, src.ID}
 		if _, miss := s.offerMiss.get(ctx, k); miss {
-			continue
+			return
 		}
 		var items []wayItem
 		err := slot(func() (err error) {
@@ -213,14 +222,16 @@ func (s *Service) findWays(ctx context.Context, u User, q WayQuery, l *wayLook) 
 			return err
 		})
 		if err != nil {
-			if ctx.Err() != nil {
-				return err
+			if ctx.Err() == nil && (errors.Is(err, errBusy) || errors.Is(err, ErrNothing)) {
+				return
 			}
-			if !errors.Is(err, errBusy) && !errors.Is(err, ErrNothing) {
+			if ctx.Err() == nil {
 				s.offerMiss.putFor(k, struct{}{}, offerMissTTL)
-				failed = err
 			}
-			continue
+			mu.Lock()
+			failed = err
+			mu.Unlock()
+			return
 		}
 		for j := range items {
 			items[j].order, items[j].source, items[j].name, items[j].label = i, src.ID, src.Name, src.Quality
@@ -229,6 +240,23 @@ func (s *Service) findWays(ctx context.Context, u User, q WayQuery, l *wayLook) 
 		l.items = append(l.items, items...)
 		l.mu.Unlock()
 	}
+	for i, src := range srcs[:min(len(srcs), maxWaySources)] {
+		done := make(chan struct{})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(done)
+			ask(i, src)
+		}()
+		if i == 0 && src.ID == q.Source {
+			select {
+			case <-done:
+			case <-time.After(wayHeadStart):
+			case <-ctx.Done():
+			}
+		}
+	}
+	wg.Wait()
 	return failed
 }
 

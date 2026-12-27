@@ -24,9 +24,9 @@ const (
 	scanBudget = 45 * time.Second
 	scanMargin = 10 * time.Second
 	// sourceBudget bounds the walk of one source; scanWorkers walk at once
-	// (the scanning profile's Lampac slots, callsPerUser).
+	// (of the scanning profile's Lampac slots, callsPerUser).
 	sourceBudget = 15 * time.Second
-	scanWorkers  = callsPerUser
+	scanWorkers  = 2
 )
 
 // onlineAPI is what the online scanner asks of Lampac (*Service).

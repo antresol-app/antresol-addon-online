@@ -103,10 +103,10 @@ func OfferOf(lv Level, inner *Level) (Offer, bool) {
 }
 
 const (
-	// offerWorkers is how many sources one call looks up at once: a
+	// offerWorkers is how many sources one call looks up at once, of the
 	// profile's Lampac slots (callsPerUser), which what the person waits for
 	// shares.
-	offerWorkers = callsPerUser
+	offerWorkers = 2
 	// offerMissTTL is how long a source that failed is not asked again for
 	// its offer.
 	offerMissTTL = 2 * time.Minute
