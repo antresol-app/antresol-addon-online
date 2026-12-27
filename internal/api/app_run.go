@@ -367,6 +367,9 @@ type appProgressRequest struct {
 	PositionMs int64  `json:"positionMs"`
 	DurationMs int64  `json:"durationMs"`
 	Finished   bool   `json:"finished"`
+	// ByHand, Voices: as in progressRequest.
+	ByHand bool     `json:"byHand"`
+	Voices []string `json:"voices"`
 }
 
 // appProgress: PUT /api/app/progress — the position of a play's session
@@ -388,7 +391,7 @@ func (a *API) appProgress(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, u := r.Context(), userOf(r)
 	pr := progressRequest{Kind: in.Kind, TMDBID: in.TMDBID, Season: in.Season, Episode: in.Episode,
-		PositionMs: in.PositionMs, DurationMs: in.DurationMs}
+		PositionMs: in.PositionMs, DurationMs: in.DurationMs, ByHand: in.ByHand, Voices: in.Voices}
 	if s, ok := a.sessions.get(in.Session, u.ID); ok {
 		pr.Kind, pr.TMDBID, pr.Season, pr.Episode = s.kind, s.tmdbID, s.season, s.episode
 		pr.Source, pr.Voice, pr.Quality = s.source, s.voice, s.quality

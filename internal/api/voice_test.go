@@ -187,3 +187,27 @@ func TestVoice_HabitRoute(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+// The apps' saves carry the same two fields.
+func TestVoice_AppProgressCounts(t *testing.T) {
+	e := newAppEnv(t)
+	f := &fakeVoices{}
+	e.api.d.Online.Voices = f
+	first := `{"kind":"series","tmdbId":1396,"season":1,"episode":1,"positionMs":10000,"durationMs":100000,"source":"beta","voice":"Многоголосый","quality":"720p"}`
+	if w := e.do("PUT", "/api/addons/online/x/progress", first, admin); w.Code != 204 {
+		t.Fatalf("progress: %d %s", w.Code, w.Body)
+	}
+	a, w := e.run(t, call("series", 1396, "", `,"quick":true`), admin)
+	if a.Play == nil {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for _, pos := range []string{"15000", "20000"} {
+		body := `{"way":"watch","session":"` + a.Play.Session + `","positionMs":` + pos + `,"durationMs":100000,"byHand":true,"voices":["Дубляж","LostFilm"]}`
+		if w := e.do("PUT", app+"/progress", body, admin); w.Code != 204 {
+			t.Fatalf("progress: %d %s", w.Code, w.Body)
+		}
+	}
+	if len(f.watched) != 2 || !f.watched[1].ByHand || !slices.Equal(f.watched[1].Options, []string{"Дубляж", "LostFilm"}) {
+		t.Fatalf("%+v", f.watched)
+	}
+}
