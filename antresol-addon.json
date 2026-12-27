@@ -12,7 +12,7 @@
   "author": "Antresol",
   "homepage": "",
   "contract": 1,
-  "minCore": "0.8.106",
+  "minCore": "0.8.107",
   "platforms": {},
   "access": "adults",
   "helpers": [

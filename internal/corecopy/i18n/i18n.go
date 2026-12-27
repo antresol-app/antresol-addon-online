@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // Supported language codes.
@@ -46,6 +47,9 @@ func supported(code string) bool {
 }
 
 type ctxKey struct{}
+
+// statedKey marks a context whose language the request itself stated.
+type statedKey struct{}
 
 // WithLanguage returns ctx carrying the language code (an unsupported one
 // is ignored).
@@ -78,6 +82,58 @@ func Resolve(r *http.Request) string {
 		return Default
 	}
 	return FromAcceptLanguage(strings.Join(h, ","))
+}
+
+// stated: the request names a language (?lang= or a non-empty
+// Accept-Language), so Resolve did not fall back to Default.
+func stated(r *http.Request) bool {
+	if supported(strings.ToLower(strings.TrimSpace(r.URL.Query().Get("lang")))) {
+		return true
+	}
+	return strings.TrimSpace(strings.Join(r.Header.Values("Accept-Language"), "")) != ""
+}
+
+// Stated is the language of the request in ctx when the request named one
+// (an app's or a browser's: the device's), false otherwise (no request, or
+// one that said nothing and got Default).
+func Stated(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	if ok, _ := ctx.Value(statedKey{}).(bool); !ok {
+		return "", false
+	}
+	return FromContext(ctx), true
+}
+
+// Seen keeps the language each profile's devices last stated (Stated), so
+// work done without a request (addons, the guide) can speak the language
+// of a profile that chose none. Held in memory: after a restart a profile
+// is known again at its next request. The zero value is ready; a nil *Seen
+// knows nothing.
+type Seen struct{ m sync.Map }
+
+// Note remembers code (a supported one) as profile uid's device language.
+func (s *Seen) Note(uid int64, code string) {
+	if s == nil || uid == 0 || !supported(code) {
+		return
+	}
+	if old, ok := s.m.Load(uid); ok && old == code {
+		return
+	}
+	s.m.Store(uid, code)
+}
+
+// Of is the language profile uid's devices last stated.
+func (s *Seen) Of(uid int64) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	v, ok := s.m.Load(uid)
+	if !ok {
+		return "", false
+	}
+	return v.(string), true
 }
 
 // FromAcceptLanguage applies the rule to an Accept-Language value: the
@@ -131,7 +187,11 @@ func Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		l := Resolve(r)
 		w.Header().Add("Vary", "Accept-Language")
-		next.ServeHTTP(w, r.WithContext(WithLanguage(r.Context(), l)))
+		ctx := WithLanguage(r.Context(), l)
+		if stated(r) {
+			ctx = context.WithValue(ctx, statedKey{}, true)
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
