@@ -1,3 +1,7 @@
+## 0.3.0
+
+- A new episode of a series starts in the voice-over you watched the last ones in, wherever you watched them: in the library or online. Needs Antresol 0.8.111; an older server works as before.
+
 ## 0.2.9
 
 - A source that gives the first seconds of a film and refuses the rest is recognised before the player opens: the first eight segments are checked, not one.
