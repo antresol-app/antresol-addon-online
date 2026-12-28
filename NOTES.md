@@ -1,3 +1,8 @@
+## 0.3.4
+
+- The ready block for compose.yml names Lampac 1.93.2, checked on a clean machine. A Lampac that already runs is not touched: to update it, put the new number in compose.yml and run `docker compose up -d`.
+- The README says how to keep Lampac's own settings through an update.
+
 ## 0.3.3
 
 - "Other source" opened in the player marks the episode, source and voice-over that play now, not the ones played before.

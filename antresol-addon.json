@@ -8,7 +8,7 @@
     "ru": "Смотреть онлайн: источники потокового видео для фильмов и сериалов, прогресс просмотра, внеплановые передачи ТВ-каналов",
     "en": "Watch online: streaming sources for movies and series, watch progress, extra programmes for TV channels"
   },
-  "version": "0.3.3",
+  "version": "0.3.4",
   "author": "Antresol",
   "homepage": "",
   "contract": 1,
@@ -18,7 +18,7 @@
   "helpers": [
     {
       "name": "lampac",
-      "image": "ghcr.io/lampac-nextgen/lampac:1.84.3",
+      "image": "ghcr.io/lampac-nextgen/lampac:1.93.2",
       "port": 9118,
       "health": "/"
     }

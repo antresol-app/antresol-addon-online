@@ -35,12 +35,39 @@ services:
     # ... as before
 
   lampac:
-    image: ghcr.io/lampac-nextgen/lampac:1.84.3
+    image: ghcr.io/lampac-nextgen/lampac:1.93.2
     restart: unless-stopped
+    mem_limit: 1536m
+    pids_limit: 4096
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 ```
 
 The addon finds it at `http://lampac:9118` by its service name within half a
 minute.
+
+**Its settings.** Lampac needs none for Antresol. If you change some (accounts,
+sources of your own), keep them in a file next to `compose.yml`, or they are
+lost with the container at the next update:
+
+```sh
+mkdir -p lampac && echo '{}' > lampac/init.conf
+```
+
+and in the `lampac` block:
+
+```yaml
+    volumes:
+      - ./lampac/init.conf:/lampac/init.conf
+```
+
+Make the file first: Docker makes a folder in its place otherwise.
+
+**Updating it.** The version in the block is one that is checked with this
+addon: the newest Lampac is started from this very block once a day
+(`.github/workflows/lampac.yml`). To update, put the new number in
+`compose.yml` and run `docker compose up -d`.
 
 ### Step 2. Address and sign-in
 

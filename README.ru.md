@@ -32,11 +32,37 @@ services:
     # ... как было
 
   lampac:
-    image: ghcr.io/lampac-nextgen/lampac:1.84.3
+    image: ghcr.io/lampac-nextgen/lampac:1.93.2
     restart: unless-stopped
+    mem_limit: 1536m
+    pids_limit: 4096
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 ```
 
 Расширение само найдёт его по имени службы, `http://lampac:9118`, в течение полуминуты.
+
+**Настройки Lampac.** Для Antresol они не нужны. Если вы что-то меняете (аккаунты, свои источники),
+держите их в файле рядом с `compose.yml`, иначе при следующем обновлении они пропадут вместе с
+контейнером:
+
+```sh
+mkdir -p lampac && echo '{}' > lampac/init.conf
+```
+
+и в блоке `lampac`:
+
+```yaml
+    volumes:
+      - ./lampac/init.conf:/lampac/init.conf
+```
+
+Сначала создайте файл: иначе Docker сделает на его месте папку.
+
+**Обновление Lampac.** В блоке указана версия, проверенная с этим расширением: раз в день новейший
+Lampac запускается из этого же блока на чистой машине (`.github/workflows/lampac.yml`). Чтобы
+обновиться, поставьте новый номер в `compose.yml` и выполните `docker compose up -d`.
 
 ### Шаг 2. Адрес и вход
 
