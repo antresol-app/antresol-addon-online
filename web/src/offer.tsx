@@ -47,7 +47,7 @@ export function readRef(encoded: string) {
   }
 }
 
-interface Opened {
+export interface Opened {
   ref: string
   quality: string
   answer: OnlinePlayResponse
@@ -55,7 +55,13 @@ interface Opened {
 
 let opened: Opened | null = null
 
-const close = (a: OnlinePlayResponse) => {
+/** Keeps a stream just opened for the player about to be shown; one no player took is closed. */
+export function keepOpened(o: Opened) {
+  if (opened) close(opened.answer)
+  opened = o
+}
+
+export const close = (a: OnlinePlayResponse) => {
   if (a.session) onlineStop(a.session).catch(() => {})
 }
 
@@ -87,6 +93,17 @@ const within = <T,>(p: Promise<T>, ms: number, otherwise: T): Promise<T> =>
     void p.then(resolve, () => resolve(otherwise)).finally(() => window.clearTimeout(timer))
   })
 
+/** Where the profile stopped, in seconds. */
+export async function resumePoint(userId: number, kind: 'movie' | 'series', tmdbId: number, season: number, episode: number): Promise<number> {
+  // positions kept on this device go first, so the resume point is the newest
+  await flushPending(userId, () => true)
+  const at = await onlineProgress(kind, tmdbId).then(
+    (p) => p.entries.find((x) => x.season === season && x.episode === episode),
+    () => undefined,
+  )
+  return at && !at.finished ? at.positionMs / 1000 : 0
+}
+
 async function open(item: ItemDetail, offer: WayOffer, userId: number) {
   const r = readRef(offer.ref)
   const kind = item.kind === 'series' ? 'series' : 'movie'
@@ -97,13 +114,7 @@ async function open(item: ItemDetail, offer: WayOffer, userId: number) {
   const episode = series ? r.episode || (offer.episode ?? 0) : 0
   const voice = r.voice || (offer.voice ?? '')
   const listed = series && r.source ? within(episodesOf(tmdbId, r.source, voice, season), EPISODES_WAIT_MS, []) : Promise.resolve([])
-  // positions kept on this device go first, so the resume point is the newest
-  await flushPending(userId, () => true)
-  const at = await onlineProgress(kind, tmdbId).then(
-    (p) => p.entries.find((x) => x.season === season && x.episode === episode),
-    () => undefined,
-  )
-  const startSec = at && !at.finished ? at.positionMs / 1000 : 0
+  const startSec = await resumePoint(userId, kind, tmdbId, season, episode)
   const answer = await onlinePlay({ ref: r.ref, quality: r.quality, startSec, caps: offer.caps })
   const state: OnlinePlayState = {
     ref: r.ref,
@@ -131,7 +142,7 @@ export function StartOffer({ item, offer, onDone }: { item: ItemDetail; offer: W
     open(item, offer, userId).then(
       ({ kind, tmdbId, answer, state }) => {
         if (left) return close(answer)
-        opened = { ref: state.ref, quality: state.quality, answer }
+        keepOpened({ ref: state.ref, quality: state.quality, answer })
         navigate(playPath(kind, tmdbId), { state })
         onDone()
       },

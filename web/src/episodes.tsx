@@ -5,12 +5,20 @@
 // while the way is off or still being asked (the guide then has no player
 // for the kind: its online sources are not playable, as without the addon).
 import { useUser, useWatchWay, type EpisodeCtx, type EpisodePlay, type EpisodeSource, type TitleEpisode } from '@antresol/addon-sdk'
+import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router'
+import { onlinePlay } from './api'
+import { close, keepOpened, resumePoint } from './offer'
 import { episodeSubtitle, playPath, type OnlinePlayState } from './OnlineSheet'
+import { awaitPick } from './picks'
+import type { OnlinePlayRequest } from './types'
 import { useOnlineSheet, WATCH_WAY } from './ways'
 
 /** The kinds a tap prefers once the profile chose the online way last. */
 const PREFER = ['online'] as const
+
+/** What a newer app says of a start (core 0.8.117); it takes back whether the source plays. */
+type PlayHow = { byHand: boolean; caps: OnlinePlayRequest['caps'] }
 
 export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
   const { kind, tmdbId, title, poster, episodes, choice } = ctx
@@ -18,11 +26,20 @@ export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
   const user = useUser()
   const way = useWatchWay()
   const online = useOnlineSheet({ kind, tmdbId, title, poster })
+  // a newer start, or leaving the page, ends the one before
+  const turn = useRef(0)
+  useEffect(
+    () => () => {
+      turn.current++
+    },
+    [],
+  )
   // a kid plays only the library (the guide does that itself); online is for
   // the profiles the way is offered to
   if (!user || user.isKid || !online.available) return null
 
-  const playOnline = (ep: TitleEpisode, src: EpisodeSource) => {
+  const playOnline = (ep: TitleEpisode, src: EpisodeSource, how?: PlayHow): void | Promise<void> => {
+    const mine = ++turn.current
     const provider = src.meta.providerId ?? ''
     const voice = src.meta.voice ?? ''
     const same = (s: EpisodeSource) => s.kind === 'online' && (s.meta.providerId ?? '') === provider && (s.meta.voice ?? '') === voice
@@ -45,12 +62,27 @@ export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
       voices: [...new Set(ep.sources.filter((s) => s.kind === 'online' && (s.meta.providerId ?? '') === provider).map((s) => s.meta.voice ?? '').filter(Boolean))],
       episodes: list,
     }
-    navigate(playPath(kind, tmdbId), { state })
+    if (!how) return void navigate(playPath(kind, tmdbId), { state })
+    if (how.byHand) {
+      // the player opens at once and says a failure itself; whether it plays is known there
+      const plays = awaitPick(state.ref)
+      navigate(playPath(kind, tmdbId), { state: { ...state, byHand: true } })
+      return plays
+    }
+    // a tap: the stream is opened first, so that one which does not start leaves the page as it is
+    return (async () => {
+      const startSec = await resumePoint(user.id, kind, tmdbId, state.season, state.episode)
+      const answer = await onlinePlay({ ref: state.ref, quality: state.quality, startSec, caps: how.caps })
+      if (mine !== turn.current) {
+        close(answer)
+        throw new Error('left')
+      }
+      keepOpened({ ref: state.ref, quality: state.quality, answer })
+      navigate(playPath(kind, tmdbId), { state: { ...state, startSec } })
+    })()
   }
 
-  const play = (ep: TitleEpisode, src: EpisodeSource) => {
-    if (src.kind === 'online') playOnline(ep, src)
-  }
+  const play = (ep: TitleEpisode, src: EpisodeSource, how?: PlayHow) => (src.kind === 'online' ? playOnline(ep, src, how) : undefined)
 
   const other = (ep: TitleEpisode) => online.openAt({ season: ep.season, episode: ep.number })
 

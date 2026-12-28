@@ -16,7 +16,8 @@
 import { core, ui, useUser, yieldSession, type MediaFile, type PlayerProps, type PlayRequest, type StreamPlayback, type UpNext } from '@antresol/addon-sdk'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
-import { ID, onlinePlay, onlineProgress, onlineSource, onlineSources, onlineStop } from './api'
+import { ID, onlinePlay, onlineProgress, onlineSource, onlineSources, onlineStop, replaceSourceChoice } from './api'
+import { settlePick } from './picks'
 import { descend, descendToHabit, episodeSubtitle, fileVoice, notBegun, OnlineSheet, playPath, voicesOf, type Descended, type OnlinePlayState } from './OnlineSheet'
 import sheet from './OnlineSheet.module.css'
 import styles from './OnlinePlayer.module.css'
@@ -172,6 +173,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
   const [picking, setPicking] = useState(false)
   const [title, setTitle] = useState(state.title)
   const quality = useRef(state.quality)
+  const replaced = useRef(false)
   // the play ref of what plays now (each play answer brings its own: another quality is another ref)
   const [sendRef, setSendRef] = useState<string | undefined>()
 
@@ -267,12 +269,23 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
             replaceSession: body.replaceSession,
             refresh: body.refresh,
           })
-      return play.then((answer) => {
-        setSendRef(answer.sendRef || undefined)
-        return answer
-      })
+      return play.then(
+        (answer) => {
+          setSendRef(answer.sendRef || undefined)
+          settlePick(state.ref)
+          if (state.picked && state.source && !replaced.current) {
+            replaced.current = true
+            replaceSourceChoice(kind, tmdbId, { provider: state.source, voice: state.voice || undefined, quality: asked || undefined }).catch(() => {})
+          }
+          return answer
+        },
+        (e: unknown) => {
+          settlePick(state.ref, e ?? new Error('not started'))
+          throw e
+        },
+      )
     },
-    [state.ref],
+    [state, kind, tmdbId],
   )
   // «Продолжить на TV»: this episode or film, from where it is now; a film is sent without season and episode
   const sendTo = useMemo<SendTo | undefined>(
@@ -307,6 +320,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
             state: {
               ...state,
               byHand: false,
+              picked: false,
               ref: nextEp.ref,
               quality: quality.current,
               title,

@@ -1,3 +1,4 @@
+import { awaitPick } from '../picks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -81,9 +82,9 @@ afterEach(() => {
   localStorage.clear()
 })
 
-function renderPlayer() {
+function renderPlayer(over: Partial<OnlinePlayState> = {}) {
   return render(
-    <MemoryRouter initialEntries={[{ pathname: '/addons/online/play/series/77', state }]}>
+    <MemoryRouter initialEntries={[{ pathname: '/addons/online/play/series/77', state: { ...state, ...over } }]}>
       <Routes>
         <Route path={PLAY} element={<OnlinePlayer />} />
         <Route path="/title/:kind/:tmdbId" element={<p>Страница</p>} />
@@ -218,6 +219,30 @@ describe('OnlinePlayer', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Смотреть онлайн' })
     expect(screen.getByTestId('player').contains(dialog)).toBe(true)
     expect(exit).not.toHaveBeenCalled()
+  })
+
+  it('a source from the picker takes the place of the remembered one once it plays, and only of one that is there', async () => {
+    const run = async (choice: unknown, over: Partial<OnlinePlayState>, ok = true) => {
+      const puts: unknown[] = []
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).endsWith('/api/tracking/series/77/choice')) return new Response('{}')
+        if (init?.method === 'PUT') puts.push(JSON.parse(String(init.body)))
+        return new Response(init?.method === 'PUT' ? null : JSON.stringify({ choice }), { status: init?.method === 'PUT' ? 204 : 200 })
+      }))
+      if (!ok) vi.mocked(onlinePlay).mockRejectedValue(new Error('no'))
+      const said: string[] = []
+      awaitPick('ep-2-2').then(() => said.push('plays'), () => said.push('failed'))
+      const r = renderPlayer(over)
+      await waitFor(() => expect(said).toEqual([ok ? 'plays' : 'failed']), { timeout: 10_000 })
+      await act(() => new Promise((done) => setTimeout(done, 20)))
+      r.unmount()
+      return puts
+    }
+    const old = { kind: 'online', provider: 'beta', voice: 'Дубляж' }
+    expect(await run(old, { picked: true })).toEqual([{ kind: 'online', provider: 'alpha', voice: 'Дубляж', quality: '720p' }])
+    expect(await run(null, { picked: true })).toEqual([])
+    expect(await run(old, {})).toEqual([])
+    expect(await run(old, { picked: true }, false)).toEqual([])
   })
 
   it('starts at the saved position with the chosen quality', async () => {

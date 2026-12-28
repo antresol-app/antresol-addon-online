@@ -55,6 +55,23 @@ export const onlineBrowse = (ref: string, signal?: AbortSignal) => api.get<Onlin
  * answer (mode 'stream') and the play ref a TV takes the title over by (`sendRef`).
  */
 export const onlinePlay = (body: OnlinePlayRequest) => api.post<OnlinePlayResponse>('play', body)
+/**
+ * The source just picked in the addon's picker takes the place of the one the
+ * app remembers for the title, if it remembers any (its own path: the SDK has
+ * no call for it).
+ */
+export async function replaceSourceChoice(kind: 'movie' | 'series', tmdbId: number, choice: { provider: string; voice?: string; quality?: string }): Promise<void> {
+  const path = `/api/tracking/${kind}/${tmdbId}/choice`
+  const res = await fetch(path, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+  const was = res.ok ? ((await res.json()) as { choice?: unknown }).choice : null
+  if (!was) return
+  await fetch(path, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind: 'online', ...choice }),
+  })
+}
 /** Closes the stream's proxy session (`keepalive`: the page is leaving). */
 export const onlineStop = (session: string, keepalive = false): Promise<void> =>
   keepalive ? leaving('DELETE', `media/${encodeURIComponent(session)}`, {}) : api.del<void>(`media/${encodeURIComponent(session)}`)

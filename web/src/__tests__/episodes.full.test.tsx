@@ -6,6 +6,8 @@ import { ep, online } from '@antresol/test-core/components/episodes/__tests__/fi
 import { session } from '@antresol/test-core/state/session'
 import { writeWatchWay } from '@antresol/test-core/state/watchWay'
 import { useOnlineEpisodePlay } from '../episodes'
+import { takeOpened } from '../offer'
+import { settlePick } from '../picks'
 import { prefetchAvailable, resetAvailableForTests } from '../ways'
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } })
@@ -78,6 +80,55 @@ describe('useOnlineEpisodePlay', () => {
       { season: 1, episode: 1, name: 'Name 1', ref: 'r1' },
       { season: 1, episode: 3, name: 'Name 3', ref: 'r3' },
     ])
+  })
+
+  describe('for an app that asks whether it started', () => {
+    const caps = { videoCodecs: ['h264'], audioCodecs: ['aac'], containers: ['mp4'] }
+    const e = ep(1, { sources: [online('alpha', 'Voice A', { ref: 'r1' })] })
+    /** The server's answer to a play: a stream, or a refusal. */
+    const playing = async (ok: boolean) => {
+      const base = await signIn(adult)
+      const plays: unknown[] = []
+      const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).endsWith('/x/play')) return base(input)
+        plays.push(JSON.parse(String(init?.body)))
+        return ok ? json({ mode: 'stream', url: '/s', session: 'sid' }) : json({ error: 'Источник не ответил' }, 502)
+      })
+      vi.stubGlobal('fetch', f)
+      return plays
+    }
+    const start = (byHand: boolean) => (hook!.play as unknown as (...a: unknown[]) => Promise<void>)(e, e.sources[0]!, { byHand, caps })
+
+    it('a tap opens the stream first and hands it to the player', async () => {
+      const plays = await playing(true)
+      mount([e])
+      await act(() => start(false))
+      expect(plays).toEqual([expect.objectContaining({ ref: 'r1', startSec: 0, caps })])
+      expect(where()).toHaveTextContent('/addons/online/play/series/5')
+      expect(takeOpened('r1', '')).toMatchObject({ session: 'sid' })
+    })
+
+    it('a tap that does not start leaves the page as it is', async () => {
+      await playing(false)
+      mount([e])
+      let failed: unknown
+      await act(() => start(false).catch((x: unknown) => void (failed = x)))
+      expect(failed).toBeTruthy()
+      expect(where()).toHaveTextContent(/^\/$/)
+    })
+
+    it('a pick by hand opens the player at once, which says how it went', async () => {
+      const plays = await playing(true)
+      mount([e])
+      const said: string[] = []
+      act(() => void start(true).then(() => said.push('plays'), () => said.push('failed')))
+      expect(where()).toHaveTextContent('/addons/online/play/series/5')
+      expect(JSON.parse(where().dataset.state!)).toMatchObject({ ref: 'r1', byHand: true })
+      expect(plays).toEqual([])
+      settlePick('other')
+      settlePick('r1', new Error('no'))
+      await waitFor(() => expect(said).toEqual(['failed']))
+    })
   })
 
   it('a source of another kind is not its to play', async () => {

@@ -1,3 +1,8 @@
+## 0.3.2
+
+- A source picked by hand is remembered for the title only once it plays, and a tap on an episode whose source does not start goes on with the next one in the same voice-over. Needs Antresol 0.8.117; an older server works as before.
+- A source picked with "Other source" in the player takes the place of the one remembered for the title.
+
 ## 0.3.1
 
 - A source that does not answer no longer holds up the others: up to three are asked at a time, so the Play button knows what it can play sooner. The source you used last for the title is still asked first.

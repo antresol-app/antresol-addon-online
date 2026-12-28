@@ -45,6 +45,8 @@ export interface OnlinePlayState {
   /** The voice was picked by hand; the voices there were (for the series' voice memory). */
   byHand?: boolean
   voices?: string[]
+  /** Started from the picker: once it plays it takes the place of the source remembered for the title. */
+  picked?: boolean
   /** The source id and voice name (remembered with the progress). */
   source: string
   voice: string
@@ -555,6 +557,7 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
     const state: OnlinePlayState = {
       ref: item.ref,
       byHand: byHand.current,
+      picked: true,
       voices: voices.length > 0 ? voices.map((v) => v.name) : [...new Set(files.map(fileVoice))],
       quality: qualities.includes(quality) ? quality : '',
       title,
