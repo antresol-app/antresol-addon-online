@@ -1,3 +1,7 @@
+## 0.3.3
+
+- "Other source" opened in the player marks the episode, source and voice-over that play now, not the ones played before.
+
 ## 0.3.2
 
 - A source picked by hand is remembered for the title only once it plays, and a tap on an episode whose source does not start goes on with the next one in the same voice-over. Needs Antresol 0.8.117; an older server works as before.

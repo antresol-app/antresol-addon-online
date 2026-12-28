@@ -370,7 +370,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
               title={title}
               poster={state.poster}
               replace
-              playing={{ season: state.season, episode: state.episode, position }}
+              playing={{ season: state.season, episode: state.episode, source: state.source, voice: state.voice, position }}
               container={root}
               onClose={() => setPicking(false)}
             />

@@ -76,9 +76,10 @@ export interface OnlineSheetProps {
   /**
    * What the player under the sheet plays and its live position (seconds):
    * picking another source of that file or episode resumes there, not at
-   * the progress read when the sheet opened.
+   * the progress read when the sheet opened. The sheet opens on it, its
+   * source and voice: the saved progress may still name what played before.
    */
-  playing?: { season: number; episode: number; position: () => number }
+  playing?: { season: number; episode: number; source: string; voice: string; position: () => number }
   /** Where the sheet is mounted (the player's root, so it shows in full screen). */
   container?: Element | null
   /** The episode to open on (an episode's «Другие источники…»), over the remembered one. */
@@ -348,7 +349,8 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
         setProgress(p)
         if (sources.length === 0) return setLoad({ status: 'error', message: NOTHING_FOUND(), retry: false })
         setLoad({ status: 'ready', sources })
-        const remembered = p?.last?.source ? sources.find((s) => s.id === p.last!.source) : undefined
+        const id = playing?.source || p?.last?.source
+        const remembered = id ? sources.find((s) => s.id === id) : undefined
         setSource((remembered ?? sources[0]!).id)
       },
       (e: unknown) => {
@@ -449,17 +451,18 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
     if (!src) return
     const same = last && last.source === src.id
     byHand.current = false
-    const season = at ? at.season : same || kind === 'series' ? last?.season : undefined
-    const episode = at ? at.episode : last?.episode
+    const place = at ?? playing
+    const season = place ? place.season : same || kind === 'series' ? last?.season : undefined
+    const episode = place ? place.episode : last?.episode
     // a new episode starts in the series' habitual voice
-    const habit = kind === 'series' && notBegun(entries, season ?? 0, episode ?? 0)
+    const habit = kind === 'series' && !playing && notBegun(entries, season ?? 0, episode ?? 0)
     open(src.ref, {
-      voice: last?.voice || undefined,
+      voice: (playing ? playing.voice : last?.voice) || undefined,
       season,
       episode,
-      exact: Boolean(at),
+      exact: Boolean(place),
       habit,
-      after: habit && !at && Boolean(entryOf(entries, season ?? 0, episode ?? 0)),
+      after: habit && !place && Boolean(entryOf(entries, season ?? 0, episode ?? 0)),
     })
     // a new source only; the remembered choices are read once with it
   }, [src?.id])

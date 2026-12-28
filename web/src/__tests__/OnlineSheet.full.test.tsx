@@ -224,7 +224,7 @@ describe('OnlineSheet', () => {
             element={
               <>
                 <Spy />
-                <OnlineSheet kind="series" tmdbId={77} title="Дюна" onClose={vi.fn()} replace playing={{ season: 1, episode: 2, position: () => live }} />
+                <OnlineSheet kind="series" tmdbId={77} title="Дюна" onClose={vi.fn()} replace playing={{ season: 1, episode: 2, source: 'alpha', voice: 'Дубляж', position: () => live }} />
               </>
             }
           />
@@ -236,6 +236,31 @@ describe('OnlineSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Смотреть' }))
     await waitFor(() => expect(seen?.pathname).toBe('/addons/online/play/series/77'))
     expect(seen!.state).toMatchObject({ season: 1, episode: 2, startSec: 272 })
+  })
+
+  it('over the player it opens on what plays, though the saved progress still names what played before', async () => {
+    stub({
+      '/api/addons/online/x/sources': () => json({ sources: [src('beta', 'Beta'), src('alpha', 'Alpha')] }),
+      '/api/addons/online/x/progress': () =>
+        json({
+          entries: [{ kind: 'series', tmdbId: 77, season: 1, episode: 3, positionMs: 30_000, durationMs: 600_000, finished: false, source: 'beta', voice: 'Оригинал', quality: '720p', updatedAt: '' }],
+          last: { source: 'beta', voice: 'Оригинал', quality: '720p', season: 1, episode: 3 },
+        }),
+      'browse:src-alpha': () => json(episodesLevel(1)),
+      'browse:src-beta': () => json(episodesLevel(1)),
+    })
+    await session.login(2)
+    render(
+      <MemoryRouter initialEntries={['/addons/online/play/series/77']}>
+        <OnlineSheet kind="series" tmdbId={77} title="Дюна" onClose={vi.fn()} replace playing={{ season: 1, episode: 2, source: 'alpha', voice: 'Дубляж', position: () => 150 }} />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Серия 2/ })).toHaveAttribute('aria-checked', 'true'))
+    expect(screen.getByRole('radio', { name: /Alpha/ })).toHaveAttribute('aria-checked', 'true')
+    // another source: the same episode
+    await userEvent.click(screen.getByRole('radio', { name: /Beta/ }))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Beta/ })).toHaveAttribute('aria-checked', 'true'))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Серия 2/ })).toHaveAttribute('aria-checked', 'true'))
   })
 
   it('over the player, another episode leaves the resume point to the player', async () => {
@@ -252,7 +277,7 @@ describe('OnlineSheet', () => {
             element={
               <>
                 <Spy />
-                <OnlineSheet kind="series" tmdbId={77} title="Дюна" onClose={vi.fn()} replace playing={{ season: 1, episode: 2, position: () => 150 }} />
+                <OnlineSheet kind="series" tmdbId={77} title="Дюна" onClose={vi.fn()} replace playing={{ season: 1, episode: 2, source: 'alpha', voice: 'Дубляж', position: () => 150 }} />
               </>
             }
           />
