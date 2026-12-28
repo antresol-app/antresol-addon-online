@@ -72,19 +72,20 @@ jobs:
             sleep 2
           done
           test -n "$up"
-          docker compose cp lampac:/lampac/init.conf init.conf
           cd "$GITHUB_WORKSPACE"
           LAMPAC_LIVE_URL="http://$ip:9118/" go test -count=1 -v -run '^TestLiveLampac' ./internal/online ./internal/boot
-          # the settings' file put back as README says, on a new container
+          # its settings in a file beside compose.yml, as README says: read by a new container
           cd "$RUNNER_TEMP/lampac"
-          sed -i 's|^    restart: .*|&\n    volumes:\n      - ./init.conf:/lampac/init.conf|' compose.yml
+          mkdir lampac
+          echo '{"listen": {"port": 9119}}' >lampac/init.conf
+          sed -i 's|^    restart: .*|&\n    volumes:\n      - ./lampac/init.conf:/lampac/init.conf|' compose.yml
           docker compose up -d --force-recreate
           ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q lampac)")
           for _ in $(seq 60); do
-            if curl -fsS -m 5 -o /dev/null "http://$ip:9118/"; then exit 0; fi
+            if curl -fsS -m 5 -o /dev/null "http://$ip:9119/"; then exit 0; fi
             sleep 2
           done
-          echo "no answer with init.conf mounted"
+          echo "the settings in init.conf are not read"
           exit 1
       - name: What it uses and says
         if: always()
