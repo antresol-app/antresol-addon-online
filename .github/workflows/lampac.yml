@@ -1,0 +1,118 @@
+# Lampac is another project with releases of its own. Once a day the newest one
+# is started on a clean machine from the very block the addon gives people for
+# compose.yml, and asked what the addon asks it. A version not seen before is
+# reported in an issue: whether it works, so that the manifest's can follow.
+# Nothing is published from here.
+name: lampac
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: a Lampac version (empty for the newest)
+        default: ''
+  push:
+    branches: [main]
+    paths: [antresol-addon.json, .github/workflows/lampac.yml, internal/online/lampac_live_test.go]
+
+permissions:
+  contents: read
+
+concurrency: lampac-${{ github.event_name }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      pinned: ${{ steps.version.outputs.pinned }}
+      result: ${{ steps.ask.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # a push checks the manifest's own version
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ASKED: ${{ inputs.version }}
+        run: |
+          pinned=$(go run ./tools/helperblock -print-tag)
+          version=$ASKED
+          if [ -z "$version" ] && [ "$EVENT" = push ]; then version=$pinned; fi
+          if [ -z "$version" ]; then version=$(gh api repos/lampac-nextgen/lampac/releases/latest -q .tag_name); fi
+          echo "$version" | grep -Eqx '[0-9]+(\.[0-9]+){1,3}'
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "pinned=$pinned" >>"$GITHUB_OUTPUT"
+      - name: Start it from the addon's block
+        id: start
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir "$RUNNER_TEMP/lampac"
+          go run ./tools/helperblock -tag "$VERSION" >"$RUNNER_TEMP/lampac/compose.yml"
+          cd "$RUNNER_TEMP/lampac"
+          cat compose.yml
+          docker compose up -d --quiet-pull
+      - name: Ask it what the addon asks
+        id: ask
+        run: |
+          cd "$RUNNER_TEMP/lampac"
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q lampac)")
+          up=
+          for _ in $(seq 60); do
+            if curl -fsS -m 5 -o /dev/null "http://$ip:9118/"; then up=1; break; fi
+            sleep 2
+          done
+          test -n "$up"
+          docker compose cp lampac:/lampac/init.conf init.conf
+          cd "$GITHUB_WORKSPACE"
+          LAMPAC_LIVE_URL="http://$ip:9118/" go test -count=1 -v -run '^TestLiveLampac' ./internal/online ./internal/boot
+          # the settings' file put back as README says, on a new container
+          cd "$RUNNER_TEMP/lampac"
+          sed -i 's|^    restart: .*|&\n    volumes:\n      - ./init.conf:/lampac/init.conf|' compose.yml
+          docker compose up -d --force-recreate
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q lampac)")
+          for _ in $(seq 60); do
+            if curl -fsS -m 5 -o /dev/null "http://$ip:9118/"; then exit 0; fi
+            sleep 2
+          done
+          echo "no answer with init.conf mounted"
+          exit 1
+      - name: What it uses and says
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/lampac"
+          docker stats --no-stream || true
+          docker inspect -f '{{.State.Status}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' "$(docker compose ps -aq lampac)" || true
+          docker compose logs --no-color --tail 60 || true
+
+  # writes an issue for a version that has none yet; runs no other code
+  report:
+    needs: check
+    if: always() && github.event_name == 'schedule' && needs.check.outputs.version != '' && needs.check.outputs.version != needs.check.outputs.pinned
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+          PINNED: ${{ needs.check.outputs.pinned }}
+          RESULT: ${{ needs.check.outputs.result }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Lampac $VERSION"
+          seen=$(gh issue list --state all --limit 200 --json title -q ".[].title" | grep -Fxc "$title" || true)
+          if [ "$seen" != 0 ]; then exit 0; fi
+          if [ "$RESULT" = success ]; then said="starts from the addon's block and answers it as expected"; else said="**does not pass the check**"; fi
+          gh issue create --title "$title" --body "Lampac $VERSION $said. The addon names $PINNED. [The check]($RUN)."

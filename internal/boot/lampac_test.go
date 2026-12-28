@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -304,5 +305,18 @@ func TestSharedPassword(t *testing.T) {
 	}
 	if nu, _ := b.Settings.LampacUID(ctx, false); nu == uid || !ids[nu] {
 		t.Fatalf("not renewed: %q", nu)
+	}
+}
+
+// TestLiveLampacAccounts: a real Lampac (internal/online's TestLiveLampac)
+// answers the accounts' question the way the shared password's sign-in reads it.
+func TestLiveLampacAccounts(t *testing.T) {
+	at := os.Getenv("LAMPAC_LIVE_URL")
+	if at == "" {
+		t.Skip("LAMPAC_LIVE_URL is not set")
+	}
+	// a fresh Lampac has accounts off: any id is let in
+	if ok, err := registerShared(t.Context(), strings.TrimRight(at, "/"), "none", "antresol-check"); err != nil || !ok {
+		t.Fatal(ok, err)
 	}
 }
