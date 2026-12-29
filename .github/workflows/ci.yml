@@ -11,6 +11,12 @@ on:
 permissions:
   contents: read
 
+# a new push to a pull request stops the run of the one before; on main every
+# push keeps its run
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -45,6 +51,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.core.outputs.node }}
+          cache: npm
+          # this addon's packages and, by the manifest's minCore, the core's: a
+          # lock file outside the workspace is left out of the key
+          cache-dependency-path: |
+            web/package-lock.json
+            antresol-addon.json
       - run: npm --prefix "$ANTRESOL_CORE/web" ci --ignore-scripts
       - run: make test
       - run: make test-web
