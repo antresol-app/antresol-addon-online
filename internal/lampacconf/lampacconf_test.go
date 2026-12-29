@@ -75,11 +75,12 @@ func TestKeepsTheRestOfTheFile(t *testing.T) {
 	if a := parsed(t, got)["Alpha"]; !reflect.DeepEqual(a, want) {
 		t.Errorf("Alpha = %v", a)
 	}
-	// taking it back out leaves what was the person's
+	// taking it back out leaves what was the person's, and turns the source
+	// over to Lampac's default
 	if err := f.RemoveSource("Alpha"); err != nil {
 		t.Fatal(err)
 	}
-	if a := parsed(t, text(t, f))["Alpha"]; !reflect.DeepEqual(a, map[string]any{"enable": true, "host": "https://alpha.example"}) {
+	if a := parsed(t, text(t, f))["Alpha"]; !reflect.DeepEqual(a, map[string]any{"host": "https://alpha.example"}) {
 		t.Errorf("after the removal: %v", a)
 	}
 }
@@ -175,6 +176,27 @@ func TestProxyAloneDoesNotTurnASourceOn(t *testing.T) {
 	}
 	if a := parsed(t, text(t, f))["Alpha"].(map[string]any); a["enable"] != false || a["useproxy"] != true {
 		t.Fatal(a)
+	}
+}
+
+// A removal takes out the "enable" that came with an account, never the
+// person's own.
+func TestRemoveAndEnable(t *testing.T) {
+	for start, want := range map[string]map[string]any{
+		`{"Alpha": {"enable": true, "token": "x"}}`:                  nil,
+		`{"Alpha": {"enable": true, "login": "me", "host": "h"}}`:    {"host": "h"},
+		`{"Alpha": {"enable": false, "token": "x"}}`:                 {"enable": false},
+		`{"Alpha": {"enable": true, "useproxy": true}}`:              {"enable": true},
+		`{"Alpha": {"enable": true, "useproxy": true, "host": "h"}}`: {"enable": true, "host": "h"},
+	} {
+		f := file(t, start)
+		if err := f.RemoveSource("Alpha"); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := parsed(t, text(t, f))["Alpha"].(map[string]any)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %v", start, got)
+		}
 	}
 }
 

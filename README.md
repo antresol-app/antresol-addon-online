@@ -76,6 +76,8 @@ Make the file first (Docker makes a folder in its place otherwise), then run
   its updates: the file is yours, not the container's.
 - The source's name is the one of its section in Lampac's settings
   ([the list](https://docs.lampac.dev/configuration/providers)).
+- A new account turns its source on, even one you had off in the file. When you
+  remove the account, Lampac's own default decides again.
 - Passwords and tokens are kept in `init.conf` as Lampac reads them, in plain
   text. The page never shows them.
 - The addon changes only these fields. The rest of the file, comments included,

@@ -247,7 +247,9 @@ func signIn(o *hujson.Object, changed bool) {
 }
 
 // RemoveSource takes a source's sign-in and proxy out; a section that held
-// nothing else, not even a comment, goes whole.
+// nothing else, not even a comment, goes whole. An account's "enable": true
+// (signIn) goes with it: whether the source works without one is Lampac's
+// own default again.
 func (f *File) RemoveSource(name string) error {
 	if !sourceName(name) {
 		return &Error{"Неверный источник"}
@@ -257,8 +259,9 @@ func (f *File) RemoveSource(name string) error {
 		if !ok {
 			return nil
 		}
+		signed := kindOf(o) != KindNone
 		drop(o, "login", "passwd", "token", "useproxy")
-		if len(o.Members) == 1 && flag(o, "enable") {
+		if signed && flag(o, "enable") {
 			drop(o, "enable")
 		}
 		if len(o.Members) == 0 && !comment(o.AfterExtra) {
