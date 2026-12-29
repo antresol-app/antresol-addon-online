@@ -503,3 +503,47 @@ func TestOnlineProgressMirrorIsThrottled(t *testing.T) {
 		t.Fatalf("library progress %+v %v", p, ok)
 	}
 }
+
+// countingProgress counts the calls for the library's progress.
+type countingProgress struct {
+	LibraryProgress
+	calls int
+}
+
+func (c *countingProgress) Progress(ctx context.Context, userID int64, ids []int64) (map[int64]addonkit.ProgressEntry, error) {
+	c.calls++
+	return c.LibraryProgress.Progress(ctx, userID, ids)
+}
+
+// A series' newer local playback is asked for in one call, however many
+// of its episodes were watched.
+func TestOnlineProgressGetAsksLibraryOnce(t *testing.T) {
+	e := newProgressEnv(t)
+	ctx := context.Background()
+	const n = 50
+	for i := 1; i <= n; i++ {
+		e.tick()
+		if err := e.ps.Save(ctx, e.u, Entry{Kind: "series", TMDBID: 9, Season: 1, Episode: i, PositionMs: 10_000, DurationMs: 100_000}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.tick()
+	for i := 1; i < n; i++ { // the last one is not in the library
+		e.core.Play(e.u.ID, e.core.AddEpisode(9, 1, i), int64(20_000+i), 100_000, e.now)
+	}
+	c := &countingProgress{LibraryProgress: e.ps.Progress}
+	e.ps.Progress = c
+	got, _, err := e.ps.Get(ctx, e.u, "series", 9)
+	if err != nil || len(got) != n || c.calls != 1 {
+		t.Fatalf("%d entries, %d calls, %v", len(got), c.calls, err)
+	}
+	for _, en := range got {
+		want := int64(20_000 + en.Episode)
+		if en.Episode == n {
+			want = 10_000
+		}
+		if en.PositionMs != want {
+			t.Errorf("episode %d: %d, want %d", en.Episode, en.PositionMs, want)
+		}
+	}
+}

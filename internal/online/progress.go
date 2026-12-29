@@ -528,19 +528,25 @@ func (p *ProgressStore) withLocal(ctx context.Context, userID int64, es []Entry)
 	if err != nil {
 		return err
 	}
+	var ids []int64
+	for _, e := range es {
+		if id, ok := items[[2]int{e.Season, e.Episode}]; ok {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	local, err := p.Progress.Progress(ctx, userID, ids) // all in one call
+	if refused(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("online progress: local: %w", err)
+	}
 	for i, e := range es {
-		id, ok := items[[2]int{e.Season, e.Episode}]
-		if !ok {
-			continue
-		}
-		l, ok, err := p.local(ctx, userID, id)
-		if refused(err) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("online progress: local: %w", err)
-		}
-		if ok && l.UpdatedAt.After(e.UpdatedAt) {
+		id := items[[2]int{e.Season, e.Episode}]
+		if l, ok := local[id]; ok && l.UpdatedAt.After(e.UpdatedAt) {
 			es[i].PositionMs, es[i].DurationMs, es[i].Finished = l.PositionMs, l.DurationMs, l.Watched
 		}
 	}
