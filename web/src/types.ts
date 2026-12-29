@@ -239,6 +239,28 @@ export interface LampacSourceRow {
   listed: boolean
 }
 
+/** GET x/admin/lampac/conf: what Lampac's own init.conf says of its sources' accounts and of the proxy. Never a password or a token. */
+export interface LampacConf {
+  /** none: no folder shared with Lampac; readonly: the server may not write the file; invalid: it does not read. */
+  state: 'ok' | 'none' | 'readonly' | 'invalid'
+  sources: LampacConfSource[]
+  proxy: {
+    url: string
+    username: string
+    passwordSet: boolean
+    /** A list of the admin's own in the file: changed there only. */
+    manual: boolean
+  }
+}
+export type LampacSignIn = '' | 'login' | 'token'
+export interface LampacConfSource {
+  name: string
+  kind: LampacSignIn
+  login: string
+  secretSet: boolean
+  proxy: boolean
+}
+
 /** POST x/admin/lampac/check: a real request to Lampac with the typed values. */
 export interface LampacCheck {
   result: 'ok' | 'auth' | 'down' | 'error'

@@ -1,0 +1,237 @@
+package lampacconf
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/tailscale/hujson"
+)
+
+func file(t *testing.T, text string) *File {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "init.conf")
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &File{Path: p}
+}
+
+func text(t *testing.T, f *File) string {
+	t.Helper()
+	b, err := os.ReadFile(f.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func parsed(t *testing.T, s string) map[string]any {
+	t.Helper()
+	b, err := hujson.Standardize([]byte(s))
+	if err != nil {
+		t.Fatalf("%v in:\n%s", err, s)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func p(s string) *string { return &s }
+
+const own = `{
+  // my server
+  "listen": {"port": 9118}, // as it was
+  "Alpha": {
+    "enable": false, /* until I pay */
+    "host": "https://alpha.example",
+    "token": "old" // from the site
+  },
+  "accsdb": {"enable": true, "shared_passwd": "hidden"},
+}
+`
+
+// What is not the page's stays to the byte: comments, order, other fields.
+func TestKeepsTheRestOfTheFile(t *testing.T) {
+	f := file(t, own)
+	if err := f.SaveSource(SourceSave{Name: "alpha", Kind: KindToken, Secret: p("new"), Proxy: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := text(t, f)
+	for _, keep := range []string{"  // my server\n  \"listen\": {\"port\": 9118}, // as it was\n", "/* until I pay */", "// from the site",
+		`"host": "https://alpha.example"`, `"accsdb": {"enable": true, "shared_passwd": "hidden"}`} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("lost %q in:\n%s", keep, got)
+		}
+	}
+	want := map[string]any{"enable": true, "host": "https://alpha.example", "token": "new", "useproxy": true}
+	if a := parsed(t, got)["Alpha"]; !reflect.DeepEqual(a, want) {
+		t.Errorf("Alpha = %v", a)
+	}
+	// taking it back out leaves what was the person's
+	if err := f.RemoveSource("Alpha"); err != nil {
+		t.Fatal(err)
+	}
+	if a := parsed(t, text(t, f))["Alpha"]; !reflect.DeepEqual(a, map[string]any{"enable": true, "host": "https://alpha.example"}) {
+		t.Errorf("after the removal: %v", a)
+	}
+}
+
+func TestSourcesRoundTrip(t *testing.T) {
+	for _, start := range []string{"{}", "", "{}\n", "\xef\xbb\xbf{}", "{\n}\n", `{"listen":{"port":1},}`} {
+		f := file(t, start)
+		if err := f.SaveSource(SourceSave{Name: "ALPHA", Kind: KindLogin, Login: "me", Secret: p(`p"\ж`)}, []string{"Alpha"}); err != nil {
+			t.Fatalf("%q: %v", start, err)
+		}
+		if err := f.SaveSource(SourceSave{Name: "Beta", Proxy: true}, nil); err != nil {
+			t.Fatal(err)
+		}
+		v, err := f.View()
+		want := []Source{{Name: "Alpha", Kind: KindLogin, Login: "me", SecretSet: true}, {Name: "Beta", Proxy: true}}
+		if err != nil || v.State != StateOK || !reflect.DeepEqual(v.Sources, want) {
+			t.Fatalf("%q: %+v %v\n%s", start, v, err, text(t, f))
+		}
+		if a := parsed(t, strings.TrimPrefix(text(t, f), "\xef\xbb\xbf"))["Alpha"].(map[string]any); a["passwd"] != `p"\ж` || a["enable"] != true {
+			t.Fatalf("written: %v", a)
+		}
+		// the secret stays when none is typed; another way in replaces it
+		if err := f.SaveSource(SourceSave{Name: "Alpha", Kind: KindLogin, Login: "me2"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.SaveSource(SourceSave{Name: "Alpha", Kind: KindToken}, nil); err == nil {
+			t.Fatal("a token was taken without a value")
+		}
+		if err := f.SaveSource(SourceSave{Name: "Alpha", Kind: KindToken, Secret: p("tok")}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if a := parsed(t, strings.TrimPrefix(text(t, f), "\xef\xbb\xbf"))["Alpha"]; !reflect.DeepEqual(a, map[string]any{"token": "tok", "enable": true}) {
+			t.Fatalf("token: %v", a)
+		}
+		for _, n := range []string{"Alpha", "Beta", "Gone"} {
+			if err := f.RemoveSource(n); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if m := parsed(t, strings.TrimPrefix(text(t, f), "\xef\xbb\xbf")); m["Alpha"] != nil || m["Beta"] != nil {
+			t.Fatalf("left: %v", m)
+		}
+	}
+}
+
+// A source the person turned off is not turned on by a change of its proxy.
+func TestProxyAloneDoesNotTurnASourceOn(t *testing.T) {
+	f := file(t, `{"Alpha": {"enable": false, "token": "x"}}`)
+	if err := f.SaveSource(SourceSave{Name: "Alpha", Kind: KindToken, Proxy: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a := parsed(t, text(t, f))["Alpha"].(map[string]any); a["enable"] != false || a["useproxy"] != true {
+		t.Fatal(a)
+	}
+}
+
+func TestProxy(t *testing.T) {
+	f := file(t, `{"proxy": {"BypassOnLocal": true, "list": ["socks5://me:s3@192.0.2.1:1080"]}}`)
+	v, err := f.View()
+	if err != nil || v.Proxy != (Proxy{URL: "socks5://192.0.2.1:1080", Username: "me", PasswordSet: true}) {
+		t.Fatalf("%+v %v", v.Proxy, err)
+	}
+	if err := f.SaveProxy(ProxySave{URL: "socks5://192.0.2.2:1080", Username: "me"}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"BypassOnLocal": true, "list": []any{"socks5://192.0.2.2:1080"}, "useAuth": true, "username": "me", "password": "s3"}
+	if got := parsed(t, text(t, f))["proxy"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("%v", got)
+	}
+	if err := f.SaveProxy(ProxySave{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := parsed(t, text(t, f))["proxy"]; !reflect.DeepEqual(got, map[string]any{"BypassOnLocal": true}) {
+		t.Fatalf("removed: %v", got)
+	}
+	for _, bad := range []string{"ftp://192.0.2.1:1", "192.0.2.1", "http://me:p@192.0.2.1:1", "http://192.0.2.1:1/x"} {
+		if err := f.SaveProxy(ProxySave{URL: bad}); err == nil {
+			t.Errorf("%s was taken", bad)
+		}
+	}
+	// a list of the person's own stays theirs
+	many := `{"proxy": {"list": ["http://192.0.2.1:1", "http://192.0.2.2:1"]}}`
+	f = file(t, many)
+	if v, _ := f.View(); !v.Proxy.Manual || v.Proxy.URL != "" {
+		t.Fatalf("%+v", v.Proxy)
+	}
+	if err := f.SaveProxy(ProxySave{}); err == nil || text(t, f) != many {
+		t.Fatalf("changed: %v %s", err, text(t, f))
+	}
+}
+
+// A file that cannot be used is left alone, and the page is told why.
+func TestStates(t *testing.T) {
+	dir := t.TempDir()
+	missing := &File{Path: filepath.Join(dir, "init.conf")}
+	folder := &File{Path: dir}
+	broken := file(t, `{"Alpha": {"token": "s3cret" "x"}}`)
+	bare := file(t, `"listen": {"port": 1}`)
+	readonly := file(t, "{}")
+	if err := os.Chmod(readonly.Path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		f    *File
+		want string
+	}{{missing, StateNone}, {folder, StateNone}, {broken, StateInvalid}, {bare, StateInvalid}, {readonly, StateReadonly}} {
+		if c.want == StateReadonly && os.Geteuid() == 0 {
+			continue
+		}
+		v, err := c.f.View()
+		if err != nil || v.State != c.want {
+			t.Errorf("%s: %q %v", c.want, v.State, err)
+		}
+		var refused *Error
+		if err := c.f.SaveSource(SourceSave{Name: "Alpha", Kind: KindToken, Secret: p("x")}, nil); !errors.As(err, &refused) || strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: a save: %v", c.want, err)
+		}
+	}
+	if _, err := os.Stat(missing.Path); err == nil {
+		t.Error("the missing file was made: Lampac would not see it")
+	}
+	if text(t, broken) != `{"Alpha": {"token": "s3cret" "x"}}` {
+		t.Error("the broken file was changed")
+	}
+}
+
+// Lampac's container has the file itself mounted: it must stay the same file.
+func TestSameFile(t *testing.T) {
+	f := file(t, `{"Alpha": {"token": "`+strings.Repeat("x", 500)+`"}}`)
+	before, err := os.Stat(f.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SaveSource(SourceSave{Name: "Alpha", Kind: KindToken, Secret: p("y")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(f.Path)
+	if err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
+		t.Fatal("another file", err)
+	}
+	if got := text(t, f); got != `{"Alpha": {"token": "y",`+"\n    \"enable\": true}}" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestNotSources(t *testing.T) {
+	f := file(t, `{"tmdb": {"useproxy": true}, "Alpha": false, "Beta": {"host": "x"}}`)
+	if v, err := f.View(); err != nil || len(v.Sources) != 0 {
+		t.Fatalf("%+v %v", v, err)
+	}
+	for _, n := range []string{"accsdb", "Listen", "a b", "", "Alpha"} {
+		if err := f.SaveSource(SourceSave{Name: n, Kind: KindToken, Secret: p("x")}, nil); err == nil {
+			t.Errorf("%q was taken", n)
+		}
+	}
+}

@@ -108,6 +108,7 @@ func main() {
 			ImportFrom: env.Var("IMPORT_FROM"),
 			// the admin's address; one saved in «Настройки» wins over it
 			LampacURL:       env.Var("LAMPAC_URL"),
+			LampacConf:      env.Var("LAMPAC_CONF"),
 			Helper:          helper,
 			FFmpeg:          coreFFmpeg(ctx, core),
 			Users:           core,

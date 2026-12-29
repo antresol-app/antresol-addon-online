@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/antresol-app/antresol-addon-online/internal/boot"
+	"github.com/antresol-app/antresol-addon-online/internal/lampacconf"
 	"github.com/antresol-app/antresol-addon-online/internal/online"
 )
 
@@ -14,6 +17,16 @@ type fakeLampacSettings struct {
 	sources boot.SourcesSave
 	refuse  bool
 	noSvc   bool
+	conf    *lampacconf.File
+}
+
+func (f *fakeLampacSettings) Conf() (lampacconf.View, error) { return f.conf.View() }
+func (f *fakeLampacSettings) SaveConfSource(_ context.Context, in lampacconf.SourceSave) error {
+	return f.conf.SaveSource(in, nil)
+}
+func (f *fakeLampacSettings) RemoveConfSource(name string) error { return f.conf.RemoveSource(name) }
+func (f *fakeLampacSettings) SaveConfProxy(in lampacconf.ProxySave) error {
+	return f.conf.SaveProxy(in)
 }
 
 func (f *fakeLampacSettings) LampacView(context.Context) (boot.LampacView, error) {
@@ -87,5 +100,41 @@ func TestLampacSettingsRoutes(t *testing.T) {
 	e = newEnv(t, nil)
 	if w := e.do("GET", p, "", admin); w.Code != 404 {
 		t.Fatalf("no Lampac part: %d", w.Code)
+	}
+}
+
+// Lampac's own init.conf over the routes: admins only, secrets are taken and
+// never given back, and without the shared folder the page is told so.
+func TestLampacConfRoutes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "init.conf")
+	e := newEnv(t, nil, func(d *Deps) { d.Lampac = &fakeLampacSettings{conf: &lampacconf.File{Path: path}} })
+	const p = "/api/addons/online/x/admin/lampac/conf"
+	for _, c := range [][3]string{{"GET", p, ""}, {"PUT", p + "/source", "{}"}, {"DELETE", p + "/source/Alpha", ""}, {"PUT", p + "/proxy", "{}"}} {
+		if w := e.do(c[0], c[1], c[2], mama); w.Code != 403 {
+			t.Fatalf("non-admin %s %s: %d", c[0], c[1], w.Code)
+		}
+	}
+	if w := e.do("GET", p, "", admin); w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"none"`) {
+		t.Fatalf("no folder: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("PUT", p+"/proxy", `{"url":"socks5://192.0.2.1:1080"}`, admin); w.Code != 422 {
+		t.Fatalf("no folder, a save: %d %s", w.Code, w.Body)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := e.do("PUT", p+"/source", `{"name":"Alpha","kind":"token","secret":"s3cret","proxy":true}`, admin)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "s3cret") || !strings.Contains(w.Body.String(), `"secretSet":true`) {
+		t.Fatalf("source: %d %s", w.Code, w.Body)
+	}
+	w = e.do("PUT", p+"/proxy", `{"url":"socks5://192.0.2.1:1080","username":"u","password":"s3cret"}`, admin)
+	if w.Code != 200 || strings.Contains(w.Body.String(), "s3cret") || !strings.Contains(w.Body.String(), `"passwordSet":true`) {
+		t.Fatalf("proxy: %d %s", w.Code, w.Body)
+	}
+	if b, _ := os.ReadFile(path); strings.Count(string(b), "s3cret") != 2 {
+		t.Fatalf("not written: %s", b)
+	}
+	if w := e.do("DELETE", p+"/source/Alpha", "", admin); w.Code != 200 || strings.Contains(w.Body.String(), "Alpha") {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
 	}
 }

@@ -1,3 +1,7 @@
+## 0.4.0
+
+- Accounts of Lampac's sources and a proxy are set on the Online settings page. They are kept in Lampac's own `init.conf`, which applies them by itself and keeps them through its updates; the rest of the file stays as it is. This needs a folder shared between Antresol and Lampac: two lines in compose.yml, see the README. Without it everything works as before.
+
 ## 0.3.5
 
 - A source that refuses its video is remembered across restarts, and is left out of suggestions longer each time it refuses again: half an hour, two hours, eight, a day. Once its video plays, it is suggested as before. It stays in the list of sources all the while.

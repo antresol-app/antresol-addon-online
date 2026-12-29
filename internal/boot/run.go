@@ -7,6 +7,7 @@
 package boot
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/antresol-app/antresol-addon-online/internal/lampacconf"
 	"github.com/antresol-app/antresol-addon-online/internal/online"
 	"github.com/antresol-app/antresol-addon-online/internal/store"
 	"github.com/antresol-app/antresol/addonkit"
@@ -35,6 +37,10 @@ type Config struct {
 	// which wins. "": the declared helper's compose address (Helper),
 	// else no service (available: false).
 	LampacURL string
+	// LampacConf is ANTRESOL_ONLINE_LAMPAC_CONF: where Lampac's init.conf
+	// is for this server ("": lampacconf.DefaultPath, compose.yml's shared
+	// folder).
+	LampacConf string
 	// Helper watches the helper service the manifest declares (nil:
 	// none). Run asks it once; the caller keeps it running
 	// (HelperWatch.Run) when LampacURL is "".
@@ -85,6 +91,8 @@ type Booted struct {
 	Overridden bool
 	// Helper is Config.Helper (nil: none declared).
 	Helper *addonkit.HelperWatch
+	// conf is Lampac's own init.conf (Config.LampacConf).
+	conf *lampacconf.File
 	// onChange (main, SetOnChange) is called with the new service after a
 	// change of the Lampac settings rebuilt it (nil when there is none now).
 	onChange func(*online.Service)
@@ -230,6 +238,7 @@ func bringUp(ctx context.Context, c Config) (*Booted, error) {
 	}
 	b.Helper = c.Helper
 	b.cfg, b.refKey, b.proxyKey = c, refKey, proxyKey
+	b.conf = &lampacconf.File{Path: cmp.Or(c.LampacConf, lampacconf.DefaultPath)}
 	saved, err := b.Settings.Lampac(ctx)
 	if err != nil {
 		lg.Warn("online: the saved Lampac settings do not read; the server's are used", "err", err)

@@ -15,7 +15,7 @@ on:
         default: ''
   push:
     branches: [main]
-    paths: [antresol-addon.json, .github/workflows/lampac.yml, internal/online/lampac_live_test.go]
+    paths: [antresol-addon.json, .github/workflows/lampac.yml, internal/online/lampac_live_test.go, 'internal/lampacconf/**']
 
 permissions:
   contents: read
@@ -80,13 +80,19 @@ jobs:
           echo '{"listen": {"port": 9119}}' >lampac/init.conf
           sed -i 's|^    restart: .*|&\n    volumes:\n      - ./lampac/init.conf:/lampac/init.conf|' compose.yml
           docker compose up -d --force-recreate
+          read=
           ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(docker compose ps -q lampac)")
           for _ in $(seq 60); do
-            if curl -fsS -m 5 -o /dev/null "http://$ip:9119/"; then exit 0; fi
+            if curl -fsS -m 5 -o /dev/null "http://$ip:9119/"; then read=1; break; fi
             sleep 2
           done
-          echo "the settings in init.conf are not read"
-          exit 1
+          test -n "$read" || { echo "the settings in init.conf are not read"; exit 1; }
+          # and changed from the addon's page: in force without a restart
+          id=$(docker compose ps -q lampac)
+          started=$(docker inspect -f '{{.State.StartedAt}}' "$id")
+          cd "$GITHUB_WORKSPACE"
+          LAMPAC_LIVE_CONF="$RUNNER_TEMP/lampac/lampac/init.conf" LAMPAC_LIVE_CONTAINER="$id" go test -count=1 -v -run '^TestLiveLampacConf$' ./internal/lampacconf
+          test "$started" = "$(docker inspect -f '{{.State.StartedAt}}' "$id")"
       - name: What it uses and says
         if: always()
         run: |

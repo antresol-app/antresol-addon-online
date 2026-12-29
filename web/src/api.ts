@@ -4,7 +4,7 @@
 // the admin's status and setting. The shapes are types.ts's.
 import { addonApi, ApiError, locale } from '@antresol/addon-sdk'
 import { tr } from './i18n'
-import type { LampacCheck, LampacSave, LampacSettings, LampacSourceRow, OnlineEntry, OnlineLevel, OnlinePlayRequest, OnlinePlayResponse, OnlineProgress, OnlineProgressSave, OnlineSettings, OnlineSource, OnlineStatus } from './types'
+import type { LampacCheck, LampacConf, LampacConfSource, LampacSave, LampacSettings, LampacSourceRow, OnlineEntry, OnlineLevel, OnlinePlayRequest, OnlinePlayResponse, OnlineProgress, OnlineProgressSave, OnlineSettings, OnlineSource, OnlineStatus } from './types'
 
 export const ID = 'online'
 const api = addonApi(ID)
@@ -111,3 +111,8 @@ export const checkLampac = (body: LampacSave) => api.post<LampacCheck>('admin/la
 /** Lampac's sources with the admin's choice, in the order they are offered. */
 export const lampacSources = (signal?: AbortSignal) => api.get<{ sources: LampacSourceRow[] }>('admin/lampac/sources', signal).then((r) => r.sources ?? [])
 export const saveLampacSources = (order: string[], off: string[]) => api.put<void>('admin/lampac/sources', { order, off })
+/** Lampac's own init.conf: its sources' accounts and the proxy; each change answers with the file as it is now. `secret` and `password` left out keep the saved ones. */
+export const lampacConf = (signal?: AbortSignal) => api.get<LampacConf>('admin/lampac/conf', signal)
+export const saveLampacConfSource = (body: Omit<LampacConfSource, 'secretSet'> & { secret?: string }) => api.put<LampacConf>('admin/lampac/conf/source', body)
+export const removeLampacConfSource = (name: string) => api.del<LampacConf>(`admin/lampac/conf/source/${encodeURIComponent(name)}`)
+export const saveLampacConfProxy = (body: { url: string; username: string; password?: string }) => api.put<LampacConf>('admin/lampac/conf/proxy', body)

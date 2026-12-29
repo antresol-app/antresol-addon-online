@@ -9,6 +9,7 @@ require (
 	// lines once it is tagged); in the core repository the replace makes them
 	// unused, so go mod tidy there would drop them
 	github.com/antresol-app/antresol/addonkit v0.3.8
+	github.com/tailscale/hujson v0.0.0-20261214173757-8cf2fc3ee7af
 	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.44.0

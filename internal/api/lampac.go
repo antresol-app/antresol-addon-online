@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/antresol-app/antresol-addon-online/internal/boot"
+	"github.com/antresol-app/antresol-addon-online/internal/lampacconf"
 	"github.com/antresol-app/antresol-addon-online/internal/online"
 	"github.com/antresol-app/antresol/addonkit"
 )
@@ -18,6 +19,10 @@ type LampacSettings interface {
 	CheckLampac(ctx context.Context, in boot.LampacSave) (boot.CheckResult, error)
 	Sources(ctx context.Context) (boot.SourcesView, error)
 	SaveSources(ctx context.Context, in boot.SourcesSave) error
+	Conf() (lampacconf.View, error)
+	SaveConfSource(ctx context.Context, in lampacconf.SourceSave) error
+	RemoveConfSource(name string) error
+	SaveConfProxy(in lampacconf.ProxySave) error
 }
 
 // getLampac: GET /api/admin/lampac — the saved address (no query), where
@@ -91,10 +96,60 @@ func (a *API) putSources(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// getConf: GET /api/admin/lampac/conf — what Lampac's own init.conf says of
+// its sources' accounts and of the proxy, never a password or a token;
+// {state: "none"} without the folder shared with Lampac.
+func (a *API) getConf(w http.ResponseWriter, r *http.Request) {
+	v, err := a.d.Lampac.Conf()
+	if err != nil {
+		internalErr(w, r, "lampac's own settings", err)
+		return
+	}
+	addonkit.WriteJSON(w, http.StatusOK, v)
+}
+
+// putConfSource: PUT /api/admin/lampac/conf/source {name, kind, login,
+// secret?, proxy} — written into init.conf; answers as getConf.
+func (a *API) putConfSource(w http.ResponseWriter, r *http.Request) {
+	var in lampacconf.SourceSave
+	if !decode(w, r, &in) {
+		return
+	}
+	a.confSaved(w, r, a.d.Lampac.SaveConfSource(r.Context(), in))
+}
+
+// deleteConfSource: DELETE /api/admin/lampac/conf/source/{name}.
+func (a *API) deleteConfSource(w http.ResponseWriter, r *http.Request) {
+	a.confSaved(w, r, a.d.Lampac.RemoveConfSource(r.PathValue("name")))
+}
+
+// putConfProxy: PUT /api/admin/lampac/conf/proxy {url, username, password?};
+// an empty url removes the proxy.
+func (a *API) putConfProxy(w http.ResponseWriter, r *http.Request) {
+	var in lampacconf.ProxySave
+	if !decode(w, r, &in) {
+		return
+	}
+	a.confSaved(w, r, a.d.Lampac.SaveConfProxy(in))
+}
+
+func (a *API) confSaved(w http.ResponseWriter, r *http.Request, err error) {
+	if err != nil {
+		settingsErr(w, r, "lampac's own settings", err)
+		return
+	}
+	a.getConf(w, r)
+}
+
 func settingsErr(w http.ResponseWriter, r *http.Request, what string, err error) {
 	var se *boot.SettingsError
 	if errors.As(err, &se) {
 		writeErr(w, r, http.StatusUnprocessableEntity, se.Msg)
+		return
+	}
+	var ce *lampacconf.Error
+	if errors.As(err, &ce) {
+		writeErr(w, r, http.StatusUnprocessableEntity, ce.Msg)
 		return
 	}
 	internalErr(w, r, what, err)

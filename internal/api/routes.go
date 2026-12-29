@@ -121,6 +121,10 @@ func Register(mux *http.ServeMux, d Deps) *API {
 		admin("POST /api/admin/lampac/check", a.checkLampac)
 		admin("GET /api/admin/lampac/sources", a.getSources)
 		admin("PUT /api/admin/lampac/sources", a.putSources)
+		admin("GET /api/admin/lampac/conf", a.getConf)
+		admin("PUT /api/admin/lampac/conf/source", a.putConfSource)
+		admin("DELETE /api/admin/lampac/conf/source/{name}", a.deleteConfSource)
+		admin("PUT /api/admin/lampac/conf/proxy", a.putConfProxy)
 	}
 	return a
 }

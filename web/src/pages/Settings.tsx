@@ -12,6 +12,7 @@ import { lang, useT, type TFunction } from '../i18n'
 import { refreshAvailable } from '../ways'
 import { setTitle } from '../title'
 import type { OnlineStatus } from '../types'
+import { LampacConf } from './LampacConf'
 import { LampacConnection, LampacSources } from './LampacSettings'
 import m from './Manage.module.css'
 
@@ -127,6 +128,8 @@ export function Settings() {
           void refreshAvailable()
         }}
       />
+      {/* Lampac looks at its file once a second: its sources are asked again after that */}
+      <LampacConf onSaved={() => setTimeout(() => setReload((n) => n + 1), 2500)} />
       <LampacSources reload={reload} />
     </section>
   )

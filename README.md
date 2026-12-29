@@ -47,27 +47,49 @@ services:
 The addon finds it at `http://lampac:9118` by its service name within half a
 minute.
 
-**Its settings.** Lampac needs none for Antresol. If you change some (accounts,
-sources of your own), keep them in a file next to `compose.yml`, or they are
-lost with the container at the next update:
+**Its settings.** Lampac needs none for Antresol. If a source needs an account
+or a proxy, share a folder next to `compose.yml` between the two, and set them
+in the app: **Settings → Server → Online → Lampac Accounts and Proxy**.
 
 ```sh
 mkdir -p lampac && echo '{}' > lampac/init.conf
+sudo chown -R 1000:1000 lampac
 ```
 
-and in the `lampac` block:
-
 ```yaml
+services:
+  antresol:
+    volumes:
+      # ... as before
+      - ./lampac:/lampac
+
+  lampac:
+    # ... as before
     volumes:
       - ./lampac/init.conf:/lampac/init.conf
 ```
 
-Make the file first: Docker makes a folder in its place otherwise.
+Make the file first (Docker makes a folder in its place otherwise), then run
+`docker compose up -d`. Both programs run as user 1000, hence the `chown`.
+
+- Lampac applies a change by itself within a few seconds, and keeps it through
+  its updates: the file is yours, not the container's.
+- The source's name is the one of its section in Lampac's settings
+  ([the list](https://docs.lampac.dev/configuration/providers)).
+- Passwords and tokens are kept in `init.conf` as Lampac reads them, in plain
+  text. The page never shows them.
+- The addon changes only these fields. The rest of the file, comments included,
+  stays as you wrote it. If you edit it by hand and Lampac doesn't notice, run
+  `docker compose restart lampac`: some editors put a new file in place of the
+  old one.
+- Without the shared folder all else works as before. When the server does not
+  run in Docker, name the file in `ANTRESOL_ONLINE_LAMPAC_CONF`.
 
 **Updating it.** The version in the block is one that is checked with this
 addon: the newest Lampac is started from this very block once a day
 (`.github/workflows/lampac.yml`). To update, put the new number in
-`compose.yml` and run `docker compose up -d`.
+`compose.yml` and run `docker compose up -d`. To have it updated for you, see
+[Automatic updates](https://github.com/antresol-app/antresol/blob/main/docs/updates.md#automatic-updates).
 
 ### Step 2. Address and sign-in
 
