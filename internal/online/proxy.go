@@ -54,6 +54,9 @@ const (
 	tokenPrefix = "~"
 	// rewritesAtOnce bounds the playlist rewrites of the whole server.
 	rewritesAtOnce = 4
+	// maxWaiting bounds the rewritten playlists held in memory while their
+	// clients read them; one past it is written as it is rewritten.
+	maxWaiting = 64 << 20
 	// relayWriteTimeout: a client that takes no bytes for this long is
 	// dropped (its upstream connection with it).
 	relayWriteTimeout = 60 * time.Second
@@ -110,6 +113,7 @@ type Proxy struct {
 	sessions   map[string]*session
 	limit      keyedLimit
 	tokenTotal int // the token bytes of all sessions
+	waiting    int // the bytes of maxWaiting in use
 }
 
 type session struct {
@@ -685,26 +689,37 @@ func rangeCapable(resp *http.Response) bool {
 	return strings.EqualFold(strings.TrimSpace(resp.Header.Get("Accept-Ranges")), "bytes")
 }
 
-// playlist rewrites a playlist answer and streams it out: one rewrite per
-// session and rewritesAtOnce on the server at a time, bounded in URIs and
-// in output. URIs on the Lampac origin are kept only in a playlist that
+// playlist rewrites a playlist answer and writes it out: one per session
+// and rewritesAtOnce rewrites on the server at a time, bounded in URIs and
+// in output. Neither a slow source nor a client that stops reading holds one
+// of the server's rewrites (but see maxWaiting). URIs on the Lampac origin are kept only in a playlist that
 // came from Lampac (a source's playlist cannot make Vault call Lampac).
 func (p *Proxy) playlist(ctx context.Context, w http.ResponseWriter, r *http.Request, s *session, body io.Reader,
 	base *url.URL, fromLampac bool) {
-	for _, sem := range []chan struct{}{s.rewrite, p.rewrites} {
+	take := func(sem chan struct{}) (release func()) {
 		select {
 		case sem <- struct{}{}:
-			defer func() { <-sem }()
+			return sync.OnceFunc(func() { <-sem })
 		case <-ctx.Done():
-			return
+			return nil
 		}
 	}
+	done := take(s.rewrite)
+	if done == nil {
+		return
+	}
+	defer done()
 	b, err := io.ReadAll(io.LimitReader(body, maxPlaylist+1))
 	if err != nil || len(b) > maxPlaylist {
 		p.log().Info("online: proxy", "refused", "playlist over 16 MiB or unread")
 		writeError(w, r, http.StatusBadGateway, ErrSourceFailed.Error())
 		return
 	}
+	rewritten := take(p.rewrites)
+	if rewritten == nil {
+		return
+	}
+	defer rewritten()
 	up := p.up()
 	if fromLampac && echoes(b, up.secret()) {
 		p.log().Info("online: proxy", "refused", "lampac playlist echoes the uid")
@@ -760,17 +775,19 @@ func (p *Proxy) playlist(ctx context.Context, w http.ResponseWriter, r *http.Req
 	p.mu.Lock()
 	tokens := !s.dropped && s.tokBytes+s.tokHeld+newTok <= maxTokenBytes && p.tokenTotal+newTok <= maxTokenTotal &&
 		len(s.tok)+len(seen) <= maxSeen
+	giveBack := func() {}
 	if tokens {
 		s.tokHeld += newTok
 		p.tokenTotal += newTok
-		defer func() {
+		giveBack = sync.OnceFunc(func() {
 			p.mu.Lock()
 			if !s.dropped { // drop gave back all it held
 				p.tokenTotal -= s.tokHeld
 				s.tokHeld = 0
 			}
 			p.mu.Unlock()
-		}()
+		})
+		defer func() { giveBack() }()
 	}
 	full := !tokens && (len(s.seen)+count > maxSeen || s.longBytes+longSum > maxLongBytes)
 	tlen := p.tokenLen(s, len(seen))
@@ -799,10 +816,27 @@ func (p *Proxy) playlist(ctx context.Context, w http.ResponseWriter, r *http.Req
 	}
 	bw := &deadlineWriter{w: w, rc: http.NewResponseController(w)}
 	defer bw.rc.SetWriteDeadline(time.Time{})
+	// kept holds the whole answer until the rewrite is over, so that the
+	// client is written to after the server's slot is free
+	var kept bytes.Buffer
+	p.mu.Lock()
+	keep := p.waiting+size <= maxWaiting
+	if keep {
+		p.waiting += size
+		defer func() {
+			p.mu.Lock()
+			p.waiting -= size
+			p.mu.Unlock()
+		}()
+	}
+	p.mu.Unlock()
 	var out io.Writer = bw
+	if keep {
+		out = &kept
+	}
 	var zw *gzip.Writer
 	if gz {
-		zw, _ = gzip.NewWriterLevel(bw, gzip.BestSpeed)
+		zw, _ = gzip.NewWriterLevel(out, gzip.BestSpeed)
 		out = zw
 	}
 	buf := bufio.NewWriterSize(out, 32<<10)
@@ -834,6 +868,12 @@ func (p *Proxy) playlist(ctx context.Context, w http.ResponseWriter, r *http.Req
 	buf.Flush()
 	if zw != nil {
 		zw.Close()
+	}
+	giveBack()
+	rewritten()
+	// in pieces: each has relayWriteTimeout to be taken
+	for kept.Len() > 0 && bw.err == nil && s.ctx.Err() == nil {
+		bw.Write(kept.Next(32 << 10))
 	}
 }
 

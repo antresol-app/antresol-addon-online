@@ -878,6 +878,7 @@ func TestTokenTotalSurvivesDropDuringRewrite(t *testing.T) {
 	defer cdn.Close()
 	root := "http://cdn.example:" + portOf(cdn) + "/v.m3u8"
 	p = &Proxy{Key: proxyKey, HTTP: testNet(t, "lampac.test:9", []string{"cdn.example"}, cdn.Listener.Addr().String())}
+	p.waiting = maxWaiting // no room to hold it: written as it is rewritten
 	sid, _ = p.Open(1, Resolved{Kind: "hls", URL: root}, "")
 	r := httptest.NewRequest("GET", p.URL(sid, root, ""), nil)
 	r = r.WithContext(WithUser(r.Context(), User{ID: 1}))
@@ -900,6 +901,55 @@ func TestTokenTotalSurvivesDropDuringRewrite(t *testing.T) {
 	defer p.mu.Unlock()
 	if p.tokenTotal != 0 {
 		t.Fatalf("token bytes leaked: %d", p.tokenTotal)
+	}
+}
+
+// Clients that stop reading, and sources that stop sending, take none of the
+// server's rewrites: the next playlist is served beside them.
+func TestStuckClientsHoldNoRewrite(t *testing.T) {
+	stuck := make(chan struct{})
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\ns.ts\n"))
+		if strings.HasPrefix(r.URL.Path, "/slow") {
+			w.(http.Flusher).Flush()
+			<-stuck
+		}
+		w.Write([]byte("#EXT-X-ENDLIST\n"))
+	}))
+	defer cdn.Close()
+	base := "http://cdn.example:" + portOf(cdn)
+	p := &Proxy{Key: proxyKey, HTTP: testNet(t, "lampac.test:9", []string{"cdn.example"}, cdn.Listener.Addr().String()), perUser: 20, total: 20}
+	serve := func(w http.ResponseWriter, user int64, path string) {
+		sid, _ := p.Open(user, Resolved{Kind: "hls", URL: base + path}, "")
+		u := p.URL(sid, base+path, "")
+		r := httptest.NewRequest("GET", u, nil)
+		ctx, cancel := context.WithTimeout(WithUser(r.Context(), User{ID: user}), 10*time.Second)
+		defer cancel()
+		p.Serve(w, r.WithContext(ctx), sid, u[strings.LastIndex(u, "/")+1:])
+	}
+	var wg sync.WaitGroup
+	release := make(chan struct{})
+	for i := range int64(rewritesAtOnce) {
+		w := &heldWriter{ResponseRecorder: httptest.NewRecorder(), started: make(chan struct{}), release: release}
+		wg.Go(func() { serve(w, 10+i, "/v.m3u8") })
+		<-w.started
+		wg.Go(func() { serve(httptest.NewRecorder(), 20+i, "/slow.m3u8") })
+	}
+	w := httptest.NewRecorder()
+	serve(w, 1, "/v.m3u8")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "#EXT-X-ENDLIST") {
+		t.Errorf("beside stuck clients: %d %q", w.Code, w.Body)
+	}
+	p.mu.Lock()
+	if p.waiting == 0 {
+		t.Error("the held playlists are not counted")
+	}
+	p.mu.Unlock()
+	close(release)
+	close(stuck)
+	wg.Wait()
+	if p.waiting != 0 || p.tokenTotal == 0 {
+		t.Errorf("after: %d waiting, %d token bytes", p.waiting, p.tokenTotal)
 	}
 }
 
