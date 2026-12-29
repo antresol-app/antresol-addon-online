@@ -547,3 +547,26 @@ func TestOnlineProgressGetAsksLibraryOnce(t *testing.T) {
 		}
 	}
 }
+
+// The seeding reaches a title in the library however many entries of titles
+// not in it come before.
+func TestOnlineProgressSeedPastManyRows(t *testing.T) {
+	e := newProgressEnv(t)
+	ctx := context.Background()
+	if _, err := e.ps.DB.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 6000)
+		INSERT INTO online_progress (user_uid, kind, tmdb_id, season, episode, position_ms, duration_ms, updated_at)
+		SELECT ?, 'series', 1000+i/100, 1, i, 1000, 100000, ? FROM n`, e.u.UID, e.now.UTC().Format(onlineTS)); err != nil {
+		t.Fatal(err)
+	}
+	e.tick()
+	if err := e.ps.Save(ctx, e.u, Entry{Kind: "series", TMDBID: 999_999, Season: 1, Episode: 1, PositionMs: 20_000, DurationMs: 100_000}); err != nil {
+		t.Fatal(err)
+	}
+	ep := e.core.AddEpisode(999_999, 1, 1)
+	if err := e.ps.SeedLibrary(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := e.local(ep); !ok || p.PositionMs != 20_000 {
+		t.Fatalf("not seeded: %+v %v", p, ok)
+	}
+}

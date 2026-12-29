@@ -639,9 +639,6 @@ func (p *ProgressStore) next(ctx context.Context, uid string, e Entry, ownOnly b
 	return out, nil
 }
 
-// maxSeedRows bounds the entries one SeedLibrary pass looks at.
-const maxSeedRows = 5000
-
 // SeedLibrary gives a movie or episode that reached the library after it
 // was watched online the online position, as of when it was reached (run
 // after each library scan). Library progress that is as new or newer is
@@ -671,124 +668,118 @@ func (p *ProgressStore) SeedLibrary(ctx context.Context) error {
 			ids[u.UID] = u.ID
 		}
 	}
-	type row struct {
-		uid string
-		e   Entry
+	// the titles with entries to seed, per profile
+	type title struct {
+		uid, kind string
+		id        int
 	}
-	rows, err := p.DB.QueryContext(ctx, `SELECT user_uid, kind, tmdb_id, season, episode, position_ms, duration_ms, updated_at
-	  FROM online_progress WHERE in_library=0 AND via_family='' ORDER BY kind, tmdb_id LIMIT ?`, maxSeedRows)
+	var titles []title
+	tmdb := map[string][]int64{}
+	rows, err := p.DB.QueryContext(ctx, `SELECT DISTINCT user_uid, kind, tmdb_id FROM online_progress
+	  WHERE in_library=0 AND via_family='' ORDER BY kind, tmdb_id, user_uid`)
 	if err != nil {
 		return fmt.Errorf("online progress: %w", err)
 	}
-	var all []row
 	for rows.Next() {
-		var r row
-		var ts string
-		if err := rows.Scan(&r.uid, &r.e.Kind, &r.e.TMDBID, &r.e.Season, &r.e.Episode, &r.e.PositionMs, &r.e.DurationMs, &ts); err != nil {
+		var t title
+		if err := rows.Scan(&t.uid, &t.kind, &t.id); err != nil {
 			rows.Close()
 			return fmt.Errorf("online progress: %w", err)
 		}
-		if r.e.UpdatedAt, err = time.Parse(onlineTS, ts); err != nil {
-			continue
+		if _, ok := ids[t.uid]; ok {
+			titles = append(titles, t)
+			tmdb[t.kind] = append(tmdb[t.kind], int64(t.id))
 		}
-		all = append(all, r)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("online progress: %w", err)
 	}
-	// the titles the library has at all, in one call a kind: most rows are
-	// of titles it does not, and each of those would cost a call of its own
-	tmdb := map[string][]int64{}
-	for _, r := range all {
-		if _, ok := ids[r.uid]; ok {
-			tmdb[r.e.Kind] = append(tmdb[r.e.Kind], int64(r.e.TMDBID))
-		}
-	}
+	// those the library has at all, in one call a kind: most it does not,
+	// and each of those would cost a call of its own
 	has := map[string]map[int64]int64{}
 	for kind, list := range tmdb {
-		slices.Sort(list)
 		if has[kind], err = p.Lib.ItemIDsByTMDB(ctx, kind, slices.Compact(list)); err != nil {
 			return fmt.Errorf("online progress: seed: library: %w", err)
 		}
 	}
-	// the library items of each title, looked up once per profile (a
-	// profile sees the episodes its limits allow)
-	type title struct {
-		user int64
-		kind string
-		id   int
-	}
-	items := map[title]map[[2]int]int64{}
 	skipped := 0
 	defer func() {
 		if skipped > 0 {
 			log.Printf("online progress: seed: %d rows the library refused, skipped", skipped)
 		}
 	}()
-	// skip marks a row the core refused: it is not sent again
-	skip := func(r row) error {
-		skipped++
-		if err := p.markInLibrary(ctx, r.uid, r.e, r.e.UpdatedAt); err != nil {
-			return fmt.Errorf("online progress: seed: %w", err)
+	for _, t := range titles {
+		if _, ok := has[t.kind][int64(t.id)]; !ok {
+			continue
 		}
-		return nil
+		n, err := p.seedTitle(ctx, ids[t.uid], t.uid, t.kind, t.id)
+		skipped += n
+		if err != nil {
+			return err
+		}
 	}
-	for _, r := range all {
-		user, ok := ids[r.uid]
-		if !ok {
+	return nil
+}
+
+// seedTitle is SeedLibrary for one title of profile user (uid); skipped
+// counts the rows the core refused.
+func (p *ProgressStore) seedTitle(ctx context.Context, user int64, uid, kind string, tmdbID int) (skipped int, err error) {
+	rows, err := p.DB.QueryContext(ctx, `SELECT season, episode, position_ms, duration_ms, updated_at FROM online_progress
+	  WHERE user_uid=? AND kind=? AND tmdb_id=? AND in_library=0 AND via_family=''`, uid, kind, tmdbID)
+	if err != nil {
+		return 0, fmt.Errorf("online progress: %w", err)
+	}
+	var es []Entry
+	for rows.Next() {
+		e := Entry{Kind: kind, TMDBID: tmdbID}
+		var ts string
+		if err := rows.Scan(&e.Season, &e.Episode, &e.PositionMs, &e.DurationMs, &ts); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("online progress: %w", err)
+		}
+		if e.UpdatedAt, err = time.Parse(onlineTS, ts); err != nil {
 			continue
 		}
-		if _, ok := has[r.e.Kind][int64(r.e.TMDBID)]; !ok {
-			continue
-		}
-		k := title{user, r.e.Kind, r.e.TMDBID}
-		m, ok := items[k]
-		if !ok {
-			if m, err = p.titleItems(ctx, user, r.e.Kind, r.e.TMDBID); refused(err) {
-				m, err = map[[2]int]int64{}, nil // the series as the profile may see it: none
-			}
-			if err != nil {
-				return err
-			}
-			items[k] = m
-		}
-		id, ok := m[[2]int{r.e.Season, r.e.Episode}]
+		es = append(es, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("online progress: %w", err)
+	}
+	// the episodes as the profile may see them
+	items, err := p.titleItems(ctx, user, kind, tmdbID)
+	if refused(err) {
+		return 0, nil // none
+	}
+	if err != nil {
+		return 0, err
+	}
+	for _, e := range es {
+		id, ok := items[[2]int{e.Season, e.Episode}]
 		if !ok {
 			continue
 		}
 		l, had, err := p.local(ctx, user, id)
-		switch {
-		case refused(err):
-			if err := skip(r); err != nil {
-				return err
-			}
-			continue
-		case err != nil:
-			return fmt.Errorf("online progress: local: %w", err)
-		case had && !l.UpdatedAt.Before(r.e.UpdatedAt):
-			// the library has a position as new: it owns this one now
-			if err := p.markInLibrary(ctx, r.uid, r.e, r.e.UpdatedAt); err != nil {
-				return fmt.Errorf("online progress: seed: %w", err)
-			}
-			continue
+		if err != nil && !refused(err) {
+			return skipped, fmt.Errorf("online progress: local: %w", err)
 		}
-		err = p.Progress.SaveProgress(ctx, addonkit.ProgressSave{UserID: user, ItemID: id, PositionMs: r.e.PositionMs,
-			DurationMs: r.e.DurationMs, At: r.e.UpdatedAt})
-		if refused(err) {
-			if err := skip(r); err != nil {
-				return err
+		// a library position as new owns this one now
+		if err == nil && (!had || l.UpdatedAt.Before(e.UpdatedAt)) {
+			err = p.Progress.SaveProgress(ctx, addonkit.ProgressSave{UserID: user, ItemID: id, PositionMs: e.PositionMs,
+				DurationMs: e.DurationMs, At: e.UpdatedAt})
+			if err != nil && !refused(err) {
+				return skipped, fmt.Errorf("online progress: seed: %w", err)
 			}
-			continue
 		}
 		if err != nil {
-			return fmt.Errorf("online progress: seed: %w", err)
+			skipped++ // refused: marked as the seeded ones are, so not sent again
 		}
-		if err := p.markInLibrary(ctx, r.uid, r.e, r.e.UpdatedAt); err != nil {
-			return fmt.Errorf("online progress: seed: %w", err)
+		if err := p.markInLibrary(ctx, uid, e, e.UpdatedAt); err != nil {
+			return skipped, fmt.Errorf("online progress: seed: %w", err)
 		}
 	}
-	return nil
+	return skipped, nil
 }
 
 // titleItems maps {season, episode} ({0, 0} for a movie) to the library
