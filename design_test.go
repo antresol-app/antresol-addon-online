@@ -26,7 +26,7 @@ var (
 	dsTime   = regexp.MustCompile(`(-?\d*\.?\d+)m?s\b`)
 	dsInt    = regexp.MustCompile(`^-?\d+$`)
 	dsWeight = regexp.MustCompile(`^(\d{3}|bold|bolder)$`)
-	dsSpace  = regexp.MustCompile(`^(?:(?:padding|margin)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|(?:row-|column-)?gap)$`)
+	dsSpace  = regexp.MustCompile(`^(?:(?:padding|margin)(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?|(?:row-|column-)?gap|top|right|bottom|left|inset(?:-(?:block|inline)(?:-(?:start|end))?)?)$`)
 	dsSize   = regexp.MustCompile(`^(?:min-|max-)?(?:height|width)$`)
 	dsTSX    = regexp.MustCompile(`(?i)['"` + "`" + `][^'"` + "`" + `]*(?:#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})\b|\b(?:rgba?|hsla?)\()|\b(?:color|fill|stroke|background)\s*[=:]\s*\{?\s*['"](?:white|black)['"]`)
 )
@@ -221,6 +221,7 @@ func TestDesignTokensFinds(t *testing.T) {
 		".a { font-weight: 600; z-index: 3; transition: opacity 160ms ease }": "weight,zindex,motion",
 		".a { padding: 0 14px; margin: 1px; height: 44px; width: 120px }":     "space,control size",
 		"@media (max-width: 699px) { .a { gap: 8px } }":                       "space",
+		".a { top: 50%; right: 8px; bottom: -1px; inset: 6px 0 }":             "space,space",
 		".a { color: #fff; /* ds-allow: art */\n background: #000 }":          "colour",
 		".a { color: #fff /* ds-allow: art */ }":                              "",
 		".a { /* ds-allow: a poster */ color: #fff; background: #000 }":       "",
