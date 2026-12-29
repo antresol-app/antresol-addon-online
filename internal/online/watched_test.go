@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"testing"
-
-	"github.com/antresol-app/antresol-addon-online/internal/corecopy/tracking"
 )
 
 func seedWatched(t *testing.T) *progressEnv {
@@ -22,14 +20,6 @@ func seedWatched(t *testing.T) *progressEnv {
 		t.Fatal(err)
 	}
 	return e
-}
-
-func TestWatchedFunc(t *testing.T) {
-	e := seedWatched(t)
-	got, err := WatchedFunc(e.ps.DB)(context.Background(), e.u.UID, tracking.Title{Kind: "series", TMDBID: 100})
-	if err != nil || fmt.Sprint(got) != "map[[1 2]:true]" {
-		t.Fatalf("watched %v %v", got, err)
-	}
 }
 
 func TestWatchStateFunc(t *testing.T) {

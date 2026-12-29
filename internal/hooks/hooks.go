@@ -23,7 +23,6 @@ import (
 
 	"github.com/antresol-app/antresol-addon-online/internal/coreadapt"
 	"github.com/antresol-app/antresol-addon-online/internal/corecopy/i18n"
-	"github.com/antresol-app/antresol-addon-online/internal/corecopy/tracking"
 	"github.com/antresol-app/antresol-addon-online/internal/online"
 	"github.com/antresol-app/antresol-addon-online/internal/store"
 	"github.com/antresol-app/antresol/addonkit"
@@ -315,18 +314,9 @@ func (h *hooks) watched(ctx context.Context, _ *addonkit.User, in json.RawMessag
 	if !ok || p.kid || h.d.DB == nil {
 		return nil, nil
 	}
-	fin, err := online.WatchedFunc(h.d.DB)(ctx, p.uid, tracking.Title{Kind: req.Kind, TMDBID: req.TMDBID})
-	if err != nil {
-		return nil, err
-	}
 	states, err := online.WatchStateFunc(h.d.DB)(ctx, p.uid, req.Kind, req.TMDBID)
 	if err != nil {
 		return nil, err
-	}
-	for k := range fin {
-		st := states[k]
-		st.Watched, st.PositionSec = true, 0
-		states[k] = st
 	}
 	keys := make([][2]int, 0, len(states))
 	for k := range states {
