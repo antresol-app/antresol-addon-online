@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -330,20 +331,65 @@ func (s *fakeSearch) SearchTV(_ context.Context, q string, _ int) ([]tmdb.Result
 func (s *fakeSearch) ImageURL(size, p string) string { return "https://img.example/" + size + p }
 
 // lib answers the library lookup of the search: tmdb id 603 is item 77.
-type lib struct{ online.LibraryLookup }
+// asked are its questions, by kind.
+type lib struct {
+	online.LibraryLookup
+	asked *[]string
+}
 
-func (lib) ItemByTMDB(_ context.Context, kind string, id int64) (addonkit.Item, bool, error) {
-	if kind == "movie" && id == 603 {
-		return addonkit.Item{ID: 77}, true, nil
+func (l lib) ItemIDsByTMDB(_ context.Context, kind string, ids []int64) (map[int64]int64, error) {
+	*l.asked = append(*l.asked, kind)
+	if kind == "movie" && slices.Contains(ids, 603) {
+		return map[int64]int64{603: 77}, nil
 	}
-	return addonkit.Item{}, false, nil
+	return nil, errors.New("core away")
+}
+
+// A profile with a rating limit does not find a title above it, or one whose
+// rating is not known; the others find them all.
+func TestApp_SearchHonoursRating(t *testing.T) {
+	fs := &fakeSearch{movies: []tmdb.Result{{ID: 1, Title: "18+"}, {ID: 2, Title: "Без рейтинга"}, {ID: 438631, Title: "12+"}, {ID: 555, Title: "Нет в TMDB"}},
+		shows: []tmdb.Result{{ID: 1396, Title: "Бета"}, {ID: 1, Title: "Сериал 18+"}}}
+	var asked []string
+	e := newAppEnv(t, func(d *Deps) {
+		d.Search = fs
+		d.Progress.Lib = lib{asked: &asked}
+	})
+	found := func(u *addonkit.User) string {
+		w := e.get("/search?q=x", u)
+		var a struct {
+			Titles []struct {
+				Kind   string
+				TMDBID int
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		var out []string
+		for _, x := range a.Titles {
+			out = append(out, x.Kind+itoa(x.TMDBID))
+		}
+		return strings.Join(out, " ")
+	}
+	if got := found(teen); got != "series1396 movie438631" {
+		t.Errorf("limited: %s", got)
+	}
+	if got := found(mama); got != "movie1 series1396 movie2 series1 movie438631 movie555" {
+		t.Errorf("no limit: %s", got)
+	}
+	// the library: one question per kind and search, however many titles
+	if slices.Sort(asked); !slices.Equal(asked, []string{"movie", "movie", "series", "series"}) {
+		t.Errorf("library asked %v", asked)
+	}
 }
 
 func TestApp_Search(t *testing.T) {
 	fs := &fakeSearch{}
+	var asked []string
 	e := newAppEnv(t, func(d *Deps) {
 		d.Search = fs
-		d.Progress.Lib = lib{}
+		d.Progress.Lib = lib{asked: &asked}
 	})
 	w := e.get("/search?q=matrix", &addonkit.User{ID: 3, UID: "uid-mama", Name: "Mama", Lang: "en"})
 	const want = `{"titles":[` +

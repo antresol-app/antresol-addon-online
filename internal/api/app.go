@@ -115,7 +115,8 @@ type appTitle struct {
 // maxSearchTitles bounds the titles one search lists.
 const maxSearchTitles = 20
 
-// appSearch: GET /api/app/search?q= — the movies and series TMDB knows by
+// appSearch: GET /api/app/search?q= (without the titles above the profile's
+// rating limit) — the movies and series TMDB knows by
 // that name, in the profile's language, movies and shows alternating (TMDB
 // ranks each list by relevance).
 func (a *API) appSearch(w http.ResponseWriter, r *http.Request) {
@@ -151,11 +152,6 @@ func (a *API) appSearch(w http.ResponseWriter, r *http.Request) {
 		if res.Poster != "" {
 			t.Poster = a.d.Search.ImageURL("w342", res.Poster)
 		}
-		if lib := a.library(); lib != nil {
-			if it, ok, err := lib.ItemByTMDB(ctx, kind, int64(res.ID)); err == nil && ok {
-				t.InLibrary, t.LibraryItemID = true, it.ID
-			}
-		}
 		out = append(out, t)
 	}
 	for i := 0; i < maxSearchTitles && (i < len(movies) || i < len(shows)); i++ {
@@ -166,7 +162,72 @@ func (a *API) appSearch(w http.ResponseWriter, r *http.Request) {
 			add("series", shows[i])
 		}
 	}
+	out = a.allowedTitles(ctx, userOf(r), out)
+	a.markInLibrary(ctx, out)
 	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"titles": out})
+}
+
+// ratingLookups and ratingWait bound the ratings one search asks: at once,
+// and in time.
+const (
+	ratingLookups = 8
+	ratingWait    = 10 * time.Second
+)
+
+// allowedTitles leaves out the titles a profile with a rating limit may not
+// see: rated above it, or with no rating known (yet).
+func (a *API) allowedTitles(ctx context.Context, u online.User, titles []appTitle) []appTitle {
+	if u.MaxRating == "" {
+		return titles
+	}
+	ctx, cancel := context.WithTimeout(ctx, ratingWait)
+	defer cancel()
+	ok := make([]bool, len(titles))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, ratingLookups)
+	for i, t := range titles {
+		slots <- struct{}{}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			_, err := a.d.Online.Gate(ctx, u, t.Kind, t.TMDBID)
+			ok[i] = err == nil
+		})
+	}
+	wg.Wait()
+	out := []appTitle{}
+	for i, t := range titles {
+		if ok[i] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// markInLibrary tells which of the titles the library has, one question per
+// kind. One that fails leaves its titles as not in the library.
+func (a *API) markInLibrary(ctx context.Context, titles []appTitle) {
+	lib := a.library()
+	if lib == nil {
+		return
+	}
+	byKind := map[string][]int64{}
+	for _, t := range titles {
+		byKind[t.Kind] = append(byKind[t.Kind], int64(t.TMDBID))
+	}
+	for kind, ids := range byKind {
+		found, err := lib.ItemIDsByTMDB(ctx, kind, ids)
+		if err != nil {
+			continue
+		}
+		for i := range titles {
+			if id, ok := found[int64(titles[i].TMDBID)]; ok && titles[i].Kind == kind {
+				titles[i].InLibrary, titles[i].LibraryItemID = true, id
+			}
+		}
+	}
 }
 
 // library is the core's library the search asks whether a title is in it
