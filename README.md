@@ -80,6 +80,11 @@ Make the file first (Docker makes a folder in its place otherwise), then run
   Lampac or already in the file.
 - A new account turns its source on, even one you had off in the file. When you
   remove the account, Lampac's own default decides again.
+- The proxy carries Lampac's own requests to a source: its lists and links. The
+  video goes to your server directly, from the server's own address, unless
+  Lampac relays it (`streamproxy`, or `useproxystream` to relay it through the
+  proxy, in the source's section). A source that refuses your server's address
+  may list a title and still refuse its video.
 - Passwords and tokens are kept in `init.conf` as Lampac reads them, in plain
   text. The page never shows them.
 - The addon changes only these fields. The rest of the file, comments included,
