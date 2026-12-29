@@ -2,6 +2,7 @@ package online
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -104,8 +105,9 @@ func TestCheckMedia_RefusedSourceIsNotOffered(t *testing.T) {
 	}
 	// it ends by itself
 	s.fmu.Lock()
-	for k := range s.refused {
-		s.refused[k] = time.Now().Add(-time.Second)
+	for k, m := range s.refused {
+		m.Until = time.Now().Add(-time.Second)
+		s.refused[k] = m
 	}
 	s.fmu.Unlock()
 	if got := offered(t, s, 2); got != "bad good" {
@@ -207,5 +209,129 @@ func TestCheckMedia_RefusedAfterTheFirstSegments(t *testing.T) {
 	}
 	if err := s.CheckMedia(context.Background(), streamOf(base, "good", 1)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// refusedClock is a service whose marks are read at *now and saved to *saved.
+func refusedClock(now *time.Time, saved chan []RefusedMark, load []RefusedMark) *Service {
+	return &Service{Now: func() time.Time { return *now },
+		LoadRefused: func(context.Context) ([]RefusedMark, error) { return load, nil },
+		SaveRefused: func(_ context.Context, m []RefusedMark) error { saved <- m; return nil }}
+}
+
+// Each refusal in a row counts longer, media given once ends it, and refusals
+// days apart are not in a row.
+func TestRefusedLongerEachTime(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	s := refusedClock(&now, make(chan []RefusedMark, 100), nil)
+	rc := RefContext{Kind: "movie", TMDBID: 1, Source: "bad"}
+	k := offerKey{"movie", 1, "bad"}
+	lasts := func(want time.Duration) {
+		t.Helper()
+		if got := s.refused[k].Until.Sub(now); got != want {
+			t.Fatalf("lasts %v, want %v", got, want)
+		}
+	}
+	for _, want := range []time.Duration{30 * time.Minute, 2 * time.Hour, 8 * time.Hour, 24 * time.Hour, 24 * time.Hour} {
+		s.noteRefused(rc)
+		lasts(want)
+		s.noteRefused(rc) // the same press: no step
+		lasts(want)
+		now = now.Add(want)
+		if s.isRefused(k) {
+			t.Fatal("did not end")
+		}
+	}
+	s.noteGiven(rc)
+	s.noteRefused(rc)
+	lasts(30 * time.Minute)
+	now = now.Add(30*time.Minute + refusedMemory)
+	s.noteRefused(rc)
+	lasts(30 * time.Minute)
+	s.noteGiven(rc)
+	for _, want := range []time.Duration{10 * time.Minute, 40 * time.Minute, 2 * time.Hour, 2 * time.Hour} {
+		s.noteFailed(context.Background(), rc, ErrSourceFailed)
+		lasts(want)
+		now = now.Add(want)
+	}
+}
+
+// A source refused for two titles is offered for none; when that ended, one
+// more refusal is enough, and media given on any title ends it.
+func TestRefusedSourceAsAWhole(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	s := refusedClock(&now, make(chan []RefusedMark, 100), nil)
+	rc := func(id int) RefContext { return RefContext{Kind: "movie", TMDBID: id, Source: "bad"} }
+	other := offerKey{"tv", 9, "bad"}
+	s.noteRefused(rc(1))
+	if s.isRefused(other) {
+		t.Fatal("one title is not the source")
+	}
+	s.noteRefused(rc(2))
+	if !s.isRefused(other) || s.isRefused(offerKey{"tv", 9, "good"}) {
+		t.Fatal("two titles are the source, and only it")
+	}
+	now = now.Add(31 * time.Minute)
+	if s.isRefused(other) {
+		t.Fatal("did not end")
+	}
+	s.noteRefused(rc(3))
+	now = now.Add(119 * time.Minute)
+	if !s.isRefused(other) {
+		t.Fatal("refused again: not held for two hours")
+	}
+	s.noteGiven(rc(4))
+	if s.isRefused(other) {
+		t.Fatal("held though it gives media")
+	}
+}
+
+// The marks are there after a restart; what makes no sense is left out.
+func TestRefusedKeptAcrossRestarts(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	saved := make(chan []RefusedMark, 1)
+	s := refusedClock(&now, saved, nil)
+	s.noteRefused(RefContext{Kind: "movie", TMDBID: 1, Source: "bad"})
+	b, err := json.Marshal(<-saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var load []RefusedMark
+	if err := json.Unmarshal(b, &load); err != nil {
+		t.Fatal(err)
+	}
+	load = append(load, RefusedMark{Source: "a b", Until: now.Add(time.Hour), Times: 1},
+		RefusedMark{Source: "far", Until: now.Add(48 * time.Hour), Times: 1},
+		RefusedMark{Source: "old", Until: now.Add(-refusedMemory), Times: 3})
+	s = refusedClock(&now, saved, load)
+	s.loadRefused()
+	if len(s.refused) != 1 || !s.isRefused(offerKey{"movie", 1, "bad"}) {
+		t.Fatalf("after a restart: %v", s.refused)
+	}
+	now = now.Add(time.Hour)
+	s.noteRefused(RefContext{Kind: "movie", TMDBID: 1, Source: "bad"})
+	if got := s.refused[offerKey{"movie", 1, "bad"}]; got.Times != 2 {
+		t.Fatalf("the row is lost: %+v", got)
+	}
+}
+
+// A play whose segments are given clears the marks; one that says nothing
+// (503) does not.
+func TestCheckMedia_GivenMediaClearsTheMarks(t *testing.T) {
+	var status atomic.Int32
+	status.Store(403)
+	s, base := refusedService(t, &status)
+	for _, id := range []int{1, 2} {
+		if err := s.CheckMedia(context.Background(), streamOf(base, "bad", id)); err == nil {
+			t.Fatal("403: no error")
+		}
+	}
+	status.Store(503)
+	if err := s.CheckMedia(context.Background(), streamOf(base, "bad", 3)); err != nil || !s.isRefused(offerKey{"movie", 3, "bad"}) {
+		t.Fatalf("503 says nothing of the source: %v", err)
+	}
+	status.Store(0)
+	if err := s.CheckMedia(context.Background(), streamOf(base, "bad", 3)); err != nil || s.isRefused(offerKey{"movie", 3, "bad"}) {
+		t.Fatalf("media given: %v", err)
 	}
 }

@@ -1,3 +1,7 @@
+## 0.3.5
+
+- A source that refuses its video is remembered across restarts, and is left out of suggestions longer each time it refuses again: half an hour, two hours, eight, a day. Once its video plays, it is suggested as before. It stays in the list of sources all the while.
+
 ## 0.3.4
 
 - The ready block for compose.yml names Lampac 1.93.2, checked on a clean machine. A Lampac that already runs is not touched: to update it, put the new number in compose.yml and run `docker compose up -d`.

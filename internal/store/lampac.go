@@ -17,6 +17,7 @@ const (
 	keyLampacUID     = "lampac_uid"
 	keyKnownSources  = "known_sources"
 	keyRchSources    = "rch_sources"
+	keyRefused       = "refused_sources"
 )
 
 // Lampac is the Lampac connection the admin saved. An empty URL means
@@ -181,4 +182,30 @@ func (s Settings) SetRchSources(ctx context.Context, origin string, marks map[st
 		all[origin] = marks
 	}
 	return setJSON(ctx, s.DB, keyRchSources, all)
+}
+
+// refusedSources are the marks of the Lampac at Origin; another Lampac has
+// sources, and refusals, of its own.
+type refusedSources struct {
+	Origin string `json:"origin"`
+	Marks  any    `json:"marks"`
+}
+
+// RefusedSources reads into marks (a pointer to a slice) the refused sources
+// saved for the Lampac at origin; none leave it as it is.
+func (s Settings) RefusedSources(ctx context.Context, origin string, marks any) error {
+	var raw json.RawMessage
+	v := refusedSources{Marks: &raw}
+	if err := getJSON(ctx, s.DB, keyRefused, &v); err != nil || v.Origin != origin || len(raw) == 0 {
+		return err
+	}
+	if err := json.Unmarshal(raw, marks); err != nil {
+		return fmt.Errorf("store: settings %s: %w", keyRefused, err)
+	}
+	return nil
+}
+
+// SetRefusedSources saves them, in place of what was saved.
+func (s Settings) SetRefusedSources(ctx context.Context, origin string, marks any) error {
+	return setJSON(ctx, s.DB, keyRefused, refusedSources{origin, marks})
 }

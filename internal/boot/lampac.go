@@ -122,6 +122,14 @@ func (b *Booted) build(conn *lampacConn) *online.Service {
 		svc.SaveRch = func(ctx context.Context, marks map[string]time.Time) error {
 			return b.Settings.SetRchSources(ctx, at, marks)
 		}
+		// so do the sources whose media is refused
+		svc.LoadRefused = func(ctx context.Context) (marks []online.RefusedMark, err error) {
+			err = b.Settings.RefusedSources(ctx, at, &marks)
+			return marks, err
+		}
+		svc.SaveRefused = func(ctx context.Context, marks []online.RefusedMark) error {
+			return b.Settings.SetRefusedSources(ctx, at, marks)
+		}
 	}
 	b.conn.Store(conn)
 	b.svc.Store(svc)

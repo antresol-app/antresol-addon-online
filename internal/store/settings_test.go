@@ -181,3 +181,29 @@ func TestRchSources(t *testing.T) {
 		t.Fatalf("after replace: %v %v", m, err)
 	}
 }
+
+func TestRefusedSources(t *testing.T) {
+	ctx := context.Background()
+	d := openDB(t)
+	s := Settings{DB: d.DB}
+	const one, two = "http://lampac:9118", "http://other:9118"
+	var got []string
+	if err := s.RefusedSources(ctx, one, &got); err != nil || got != nil {
+		t.Fatalf("none saved: %v %v", got, err)
+	}
+	if err := s.SetRefusedSources(ctx, one, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefusedSources(ctx, two, &got); err != nil || got != nil {
+		t.Fatalf("another Lampac: %v %v", got, err)
+	}
+	if err := s.RefusedSources(ctx, one, &got); err != nil || len(got) != 1 || got[0] != "a" {
+		t.Fatalf("saved: %v %v", got, err)
+	}
+	if _, err := d.Exec(`UPDATE settings SET value='{' WHERE key='refused_sources'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RefusedSources(ctx, one, &got); err == nil {
+		t.Fatal("a stored value that is not JSON was used")
+	}
+}

@@ -129,7 +129,14 @@ type Service struct {
 	offerWG   sync.WaitGroup
 
 	fmu     sync.Mutex
-	refused map[offerKey]time.Time // whose media was refused → until when it is not offered (refused.go)
+	refused map[offerKey]RefusedMark // the sources whose media was refused (refused.go)
+	fver    uint64                   // refused's revision, for the saves (under fmu)
+	// LoadRefused and SaveRefused keep those marks across restarts, for this
+	// Lampac (nil: in memory only).
+	LoadRefused func(ctx context.Context) ([]RefusedMark, error)
+	SaveRefused func(ctx context.Context, marks []RefusedMark) error
+	fsmu        sync.Mutex // saves, one at a time
+	fsaved      uint64     // the revision last saved (under fsmu)
 
 	// the lookups of WayOffers (ways.go), by question, and each profile's one
 	// slot for them
@@ -200,6 +207,7 @@ func (s *Service) init() {
 		s.up = upstream{http: c, lampac: s.L}
 		s.loadKnown()
 		s.loadRch()
+		s.loadRefused()
 		if s.Proxy != nil && s.Proxy.Subs == nil {
 			s.Proxy.Subs = s.Subs // before the first session opens
 		}
