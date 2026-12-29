@@ -84,6 +84,11 @@
   }
 }
 
+/* a group alone in a form is its first child there and gets no gap of its own */
+.formSection {
+  margin-top: var(--list-section-gap);
+}
+
 /* a source of «Источники Lampac»: its name, then its switch */
 .sourceRow {
   display: flex;

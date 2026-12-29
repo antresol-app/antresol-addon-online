@@ -154,6 +154,7 @@ export function LampacConnection({ onSaved }: { onSaved?: () => void }) {
   const authOptions = ['', ...(saved.authKeys ?? [])].map((k) => ({ value: k, label: authLabel(k, t) }))
   return (
     <form
+      className={m.formSection}
       onSubmit={(e) => {
         e.preventDefault()
         void save()

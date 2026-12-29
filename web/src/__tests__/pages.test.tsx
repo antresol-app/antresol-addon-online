@@ -5,6 +5,9 @@ import type { ReactElement } from 'react'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Settings } from '../pages/Settings'
 import { Status } from '../pages/Status'
 import { resetAvailableForTests } from '../ways'
@@ -63,6 +66,22 @@ describe('«Онлайн» (settings)', () => {
     expect(sw).toHaveAttribute('aria-checked', 'true')
     expect(await screen.findByText('Источники онлайн: 17')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Онлайн' })).toBeInTheDocument()
+  })
+
+  // a group inside a wrapper of its own is its first child there, so it loses
+  // the gap every group has above its name: the wrapper gives it back
+  it('the Lampac connection stands a section’s gap below the switch', async () => {
+    serve({ enabled: true }, () => json(ok))
+    const calls = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation((input, init) =>
+      String(input) === `${X}admin/lampac` ? Promise.resolve(json({ url: '', source: 'none', minWait: 1, maxWait: 60, defaultTimeout: 15, defaultSourcesWait: 5 })) : calls(input, init),
+    )
+    mount(<Settings />)
+    const section = (await screen.findByRole('heading', { name: 'Подключение к Lampac' })).closest('section')!
+    expect(section.parentElement!.firstElementChild).toBe(section)
+    expect(section.parentElement).toHaveClass('formSection')
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'pages', 'Manage.module.css'), 'utf8')
+    expect(css).toMatch(/\.formSection \{\s*margin-top: var\(--list-section-gap\);\s*\}/)
   })
 
   it('saving the switch sends {enabled} to x/admin/settings and the way follows at once', async () => {
