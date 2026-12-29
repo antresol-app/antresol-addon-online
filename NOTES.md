@@ -8,6 +8,7 @@
 - A player that stops reading a stream does not hold up the others.
 - The app's search no longer shows titles above the profile's rating limit.
 - A title added to the library gets its online place however long the watch history is.
+- On the settings page «Connection to Lampac» no longer sticks to the text above it.
 
 ## 0.4.0
 
