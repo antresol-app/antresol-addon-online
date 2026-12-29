@@ -3,6 +3,7 @@ package lampacconf
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -80,6 +81,48 @@ func TestKeepsTheRestOfTheFile(t *testing.T) {
 	}
 	if a := parsed(t, text(t, f))["Alpha"]; !reflect.DeepEqual(a, map[string]any{"enable": true, "host": "https://alpha.example"}) {
 		t.Errorf("after the removal: %v", a)
+	}
+}
+
+// The comments around what is taken out stay: they are of the line above, or
+// settings the person has commented out.
+func TestKeepsTheCommentsAround(t *testing.T) {
+	const start = `{
+  "listen": {"port": 9118}, // port behind nginx
+  // "Gamma": {"host": "https://mirror.example"},
+  // keep this
+  "Beta": {"token": "x"}%s
+}
+`
+	const rest = `{
+  "listen": {"port": 9118}%s // port behind nginx
+  // "Gamma": {"host": "https://mirror.example"},
+  // keep this%s
+}
+`
+	for _, c := range []struct{ name, start, want string }{
+		{"the last", fmt.Sprintf(start, ""), fmt.Sprintf(rest, "", "")},
+		{"the last, a trailing comma", fmt.Sprintf(start, ","), fmt.Sprintf(rest, "", "")},
+		{"in the middle", fmt.Sprintf(start, ", // mine\n  \"tmdb\": {}"), fmt.Sprintf(rest, ",", "\n // mine\n  \"tmdb\": {}")},
+		{"the only one", "{\n  // own\n  \"Beta\": {\"token\": \"x\"}\n}", "{\n  // own\n}"},
+		{"a block comment", `{"a": 1, /* own */ "Beta": {"token": "x"}, "b": 2}`, "{\"a\": 1, /* own */\n \"b\": 2}"},
+		{"inside the section", "{\"Beta\": {\n  // \"host\": \"https://mirror.example\",\n  \"token\": \"x\"\n}}",
+			"{\"Beta\": {\n  // \"host\": \"https://mirror.example\",\n}}"},
+	} {
+		f := file(t, c.start)
+		if err := f.RemoveSource("Beta"); err != nil {
+			t.Fatal(c.name, err)
+		}
+		if got := text(t, f); got != c.want {
+			t.Errorf("%s:\n%s\nwant:\n%s", c.name, got, c.want)
+		}
+	}
+	f := file(t, "{\n  \"proxy\": {\n    // \"list\": [\"http://192.0.2.9:1\"],\n    \"list\": [\"http://192.0.2.1:1\"]\n  }\n}")
+	if err := f.SaveProxy(ProxySave{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := text(t, f); !strings.Contains(got, `// "list": ["http://192.0.2.9:1"],`) || strings.Contains(got, "192.0.2.1") {
+		t.Errorf("the proxy: %s", got)
 	}
 }
 

@@ -247,7 +247,7 @@ func signIn(o *hujson.Object, changed bool) {
 }
 
 // RemoveSource takes a source's sign-in and proxy out; a section that held
-// nothing else goes whole.
+// nothing else, not even a comment, goes whole.
 func (f *File) RemoveSource(name string) error {
 	if !sourceName(name) {
 		return &Error{"Неверный источник"}
@@ -258,7 +258,10 @@ func (f *File) RemoveSource(name string) error {
 			return nil
 		}
 		drop(o, "login", "passwd", "token", "useproxy")
-		if len(o.Members) == 0 || len(o.Members) == 1 && flag(o, "enable") {
+		if len(o.Members) == 1 && flag(o, "enable") {
+			drop(o, "enable")
+		}
+		if len(o.Members) == 0 && !comment(o.AfterExtra) {
 			drop(root, name)
 		}
 		return nil
@@ -287,7 +290,7 @@ func (f *File) SaveProxy(in ProxySave) error {
 		if raw == "" {
 			if o, ok := last(root, "proxy").(*hujson.Object); ok {
 				drop(o, "list", "useAuth", "username", "password")
-				if len(o.Members) == 0 {
+				if len(o.Members) == 0 && !comment(o.AfterExtra) {
 					drop(root, "proxy")
 				}
 			}
@@ -521,20 +524,54 @@ func set(o *hujson.Object, depth int, name string, v hujson.ValueTrimmed) {
 	})
 }
 
-// drop takes the members called names out of o.
+// drop takes the members called names out of o. The comments before them stay:
+// they may be of the line above, or a setting the person has commented out.
 func drop(o *hujson.Object, names ...string) {
-	n := len(o.Members)
-	o.Members = slices.DeleteFunc(o.Members, func(m hujson.ObjectMember) bool {
-		return slices.Contains(names, m.Name.Value.(hujson.Literal).String())
-	})
-	if len(o.Members) == n || len(o.Members) == 0 {
+	kept := make([]hujson.ObjectMember, 0, len(o.Members))
+	var notes hujson.Extra // the comments that wait for the next member kept
+	for _, m := range o.Members {
+		if slices.Contains(names, m.Name.Value.(hujson.Literal).String()) {
+			if comment(m.Name.BeforeExtra) {
+				notes = join(notes, m.Name.BeforeExtra)
+			}
+			continue
+		}
+		m.Name.BeforeExtra, notes = join(notes, m.Name.BeforeExtra), nil
+		kept = append(kept, m)
+	}
+	if len(kept) == len(o.Members) {
+		return
+	}
+	o.Members = kept
+	o.AfterExtra = join(notes, o.AfterExtra)
+	if len(kept) == 0 {
 		return
 	}
 	// what followed the comma of the new last member is not a trailing comma
-	if l := &o.Members[len(o.Members)-1].Value; l.AfterExtra != nil {
-		if len(bytes.TrimSpace(l.AfterExtra)) > 0 {
+	if l := &kept[len(kept)-1].Value; l.AfterExtra != nil {
+		if comment(l.AfterExtra) {
 			o.AfterExtra = append(bytes.Clone(l.AfterExtra), o.AfterExtra...)
 		}
 		l.AfterExtra = nil
 	}
+}
+
+// comment: e is more than whitespace.
+func comment(e hujson.Extra) bool { return len(bytes.TrimSpace(e)) > 0 }
+
+// join puts the comments a before b, on lines of their own; the indent of
+// what followed them goes.
+func join(a, b hujson.Extra) hujson.Extra {
+	if len(a) == 0 {
+		return b
+	}
+	a = bytes.TrimRight(a, " \t")
+	if !bytes.HasPrefix(bytes.TrimLeft(b, " \t\r"), []byte("\n")) {
+		if !bytes.HasSuffix(a, []byte("\n")) {
+			a = append(bytes.Clone(a), '\n')
+		}
+		return slices.Concat(a, b)
+	}
+	a = bytes.TrimSuffix(bytes.TrimSuffix(a, []byte("\n")), []byte("\r"))
+	return slices.Concat(a, b)
 }
