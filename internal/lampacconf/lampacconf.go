@@ -146,12 +146,12 @@ func (f *File) View() (View, error) {
 		if !ok || !sourceName(name) || last(d.root, name) != o {
 			continue
 		}
-		s := Source{Name: name, Proxy: flag(o, "useproxy")}
-		switch {
-		case str(o, "token") != "":
-			s.Kind, s.SecretSet = KindToken, true
-		case str(o, "login") != "" || str(o, "passwd") != "":
-			s.Kind, s.Login, s.SecretSet = KindLogin, str(o, "login"), str(o, "passwd") != ""
+		s := Source{Name: name, Kind: kindOf(o), Proxy: flag(o, "useproxy")}
+		switch s.Kind {
+		case KindToken:
+			s.SecretSet = true
+		case KindLogin:
+			s.Login, s.SecretSet = str(o, "login"), str(o, "passwd") != ""
 		}
 		if s.Kind != KindNone || s.Proxy {
 			v.Sources = append(v.Sources, s)
@@ -160,6 +160,17 @@ func (f *File) View() (View, error) {
 	p, _ := readProxy(d.root)
 	v.Proxy = p
 	return v, nil
+}
+
+// kindOf is how a source's section signs in; a token goes before a login.
+func kindOf(o *hujson.Object) string {
+	switch {
+	case str(o, "token") != "":
+		return KindToken
+	case str(o, "login") != "" || str(o, "passwd") != "":
+		return KindLogin
+	}
+	return KindNone
 }
 
 // SaveSource puts a source's sign-in and proxy into its section. The section
@@ -181,6 +192,9 @@ func (f *File) SaveSource(in SourceSave, known []string) error {
 		if in.Secret != nil {
 			secret = strings.TrimSpace(*in.Secret)
 		}
+		// a section may have both: the fields of the other way in go only when
+		// the way in is changed
+		other := in.Kind != kindOf(o)
 		switch in.Kind {
 		case KindNone:
 			if !in.Proxy {
@@ -197,7 +211,9 @@ func (f *File) SaveSource(in SourceSave, known []string) error {
 			signIn(o, login != str(o, "login") || secret != str(o, "passwd"))
 			set(o, 2, "login", hujson.String(login))
 			set(o, 2, "passwd", hujson.String(secret))
-			drop(o, "token")
+			if other {
+				drop(o, "token")
+			}
 		case KindToken:
 			if secret == "" {
 				secret = str(o, "token")
@@ -207,7 +223,9 @@ func (f *File) SaveSource(in SourceSave, known []string) error {
 			}
 			signIn(o, secret != str(o, "token"))
 			set(o, 2, "token", hujson.String(secret))
-			drop(o, "login", "passwd")
+			if other {
+				drop(o, "login", "passwd")
+			}
 		default:
 			return &Error{"Неизвестный способ входа"}
 		}

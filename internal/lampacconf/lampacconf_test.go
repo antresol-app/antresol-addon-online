@@ -135,6 +135,28 @@ func TestProxyAloneDoesNotTurnASourceOn(t *testing.T) {
 	}
 }
 
+// A section with a token and a login written by hand keeps both until another
+// way in is picked.
+func TestBothWaysIn(t *testing.T) {
+	f := file(t, `{"Alpha": {"enable": false, "token": "tok", "login": "me", "passwd": "pw"}}`)
+	if v, err := f.View(); err != nil || len(v.Sources) != 1 || v.Sources[0].Kind != KindToken {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if err := f.SaveSource(SourceSave{Name: "Alpha", Kind: KindToken, Proxy: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"enable": false, "token": "tok", "login": "me", "passwd": "pw", "useproxy": true}
+	if a := parsed(t, text(t, f))["Alpha"]; !reflect.DeepEqual(a, want) {
+		t.Fatalf("the proxy alone: %v", a)
+	}
+	if err := f.SaveSource(SourceSave{Name: "Alpha", Kind: KindLogin, Login: "me"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if a := parsed(t, text(t, f))["Alpha"]; !reflect.DeepEqual(a, map[string]any{"enable": false, "login": "me", "passwd": "pw"}) {
+		t.Fatalf("the login picked: %v", a)
+	}
+}
+
 func TestProxy(t *testing.T) {
 	f := file(t, `{"proxy": {"BypassOnLocal": true, "list": ["socks5://me:s3@192.0.2.1:1080"]}}`)
 	v, err := f.View()
