@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -184,6 +185,18 @@ func TestResolveFailureIsNoted(t *testing.T) {
 	if s.isRefused(offerKey{"movie", 1, "bad"}) {
 		t.Fatal("noted for a caller that went away")
 	}
+	// Lampac refusing the account says nothing about the source
+	lampac := s.L.HTTP
+	for _, answer := range []refusing{{403, ""}, {200, `{"accsdb":true,"msg":"no access"}`}} {
+		s.L.HTTP = &http.Client{Transport: answer}
+		if _, err := s.Resolve(context.Background(), adult(), bad, "", true); !errors.Is(err, ErrAuth) {
+			t.Fatalf("%+v: %v", answer, err)
+		}
+		if s.isRefused(offerKey{"movie", 1, "bad"}) {
+			t.Fatalf("noted for a refused account: %+v", answer)
+		}
+	}
+	s.L.HTTP = lampac
 	if _, err := s.Resolve(context.Background(), adult(), bad, "", false); !errors.Is(err, ErrSourceFailed) {
 		t.Fatal(err)
 	}
@@ -191,6 +204,16 @@ func TestResolveFailureIsNoted(t *testing.T) {
 		t.Fatalf("offered: %q", got)
 	}
 	s.WaitOffers()
+}
+
+// refusing answers every request with its code and body.
+type refusing struct {
+	code int
+	body string
+}
+
+func (f refusing) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: f.code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(f.body)), Request: r}, nil
 }
 
 type failing struct{}

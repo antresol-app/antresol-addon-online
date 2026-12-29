@@ -76,9 +76,10 @@ func (m RefusedMark) key() offerKey { return offerKey{m.Kind, m.TMDBID, m.Source
 func (s *Service) noteRefused(rc RefContext) { s.noteFor(rc, refusedTTL, refusedMax) }
 
 // noteFailed remembers a source that did not open the stream of a title: not a
-// caller that went away, nor a stream no player here takes.
+// caller that went away, a stream no player here takes, nor Lampac refusing
+// our account (that says nothing about the source).
 func (s *Service) noteFailed(ctx context.Context, rc RefContext, err error) {
-	if ctx.Err() == nil && errors.Is(err, ErrSourceFailed) {
+	if ctx.Err() == nil && errors.Is(err, ErrSourceFailed) && !errors.Is(err, ErrAuth) {
 		s.noteFor(rc, failedTTL, failedMax)
 	}
 }
