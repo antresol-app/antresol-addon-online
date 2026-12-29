@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/antresol-app/antresol-addon-online/internal/corecopy/i18n"
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -1078,18 +1079,25 @@ func streamType(ct string) string {
 	return "application/octet-stream"
 }
 
-// siteOf is a host's site, for the Cookie rule: an IP as it is, a name
-// by its last two labels.
+// siteOf is a host's site, for the Cookie rule: an IP as it is, a name by
+// its registrable domain (a.com.ua and b.com.ua are two). Only the suffixes
+// registries run count: a CDN's own (cloudfront.net) is one site, as its
+// hosts serve one source.
 func siteOf(host string) string {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if net.ParseIP(host) != nil {
 		return host
 	}
-	parts := strings.Split(host, ".")
-	if len(parts) > 2 {
-		parts = parts[len(parts)-2:]
+	suffix, icann := publicsuffix.PublicSuffix(host)
+	for !icann && strings.Contains(suffix, ".") {
+		_, suffix, _ = strings.Cut(suffix, ".")
+		suffix, icann = publicsuffix.PublicSuffix(suffix)
 	}
-	return strings.Join(parts, ".")
+	name, ok := strings.CutSuffix(host, "."+suffix)
+	if !ok {
+		return host // a suffix itself, or one label
+	}
+	return name[strings.LastIndexByte(name, '.')+1:] + "." + suffix
 }
 
 // siteOfURL is the site of raw's host ("": not a URL).

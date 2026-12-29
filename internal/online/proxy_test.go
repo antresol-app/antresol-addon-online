@@ -903,6 +903,32 @@ func TestTokenTotalSurvivesDropDuringRewrite(t *testing.T) {
 	}
 }
 
+// The source's cookie goes to its own site: a registrable domain, not the
+// last two labels, and a CDN's domain as one.
+func TestForSite(t *testing.T) {
+	for _, c := range []struct {
+		root, to string
+		sent     bool
+	}{
+		{"https://a.com.ua/x", "https://cdn.a.com.ua/s.ts", true},
+		{"https://a.com.ua/x", "https://b.com.ua/s.ts", false},
+		{"https://v.a.co.uk/x", "https://b.co.uk/s.ts", false},
+		{"https://www.a.ru/x", "https://S1.A.ru./s.ts", true},
+		{"https://a.ru/x", "https://b.ru/s.ts", false},
+		{"https://d1.cloudfront.net/x", "https://d2.cloudfront.net/s.ts", true},
+		{"https://cdn.example/x", "https://s.cdn.example/s.ts", true},
+		{"http://10.0.0.1/x", "http://10.0.0.1:8080/s.ts", true},
+		{"http://10.0.0.1/x", "http://11.0.0.1/s.ts", false},
+		{"http://localhost/x", "http://localhost/s.ts", true},
+		{"https://com.ua/x", "https://a.com.ua/s.ts", false},
+	} {
+		h := forSite(http.Header{"Cookie": {"k=v"}}, siteOfURL(c.root), c.to)
+		if got := h.Get("Cookie") != ""; got != c.sent {
+			t.Errorf("%s to %s: sent %v, want %v", c.root, c.to, got, c.sent)
+		}
+	}
+}
+
 // heldWriter's first Write waits for release.
 type heldWriter struct {
 	*httptest.ResponseRecorder
