@@ -962,6 +962,10 @@ func TestForSite(t *testing.T) {
 	}{
 		{"https://a.com.ua/x", "https://cdn.a.com.ua/s.ts", true},
 		{"https://a.com.ua/x", "https://b.com.ua/s.ts", false},
+		{"https://a.net.ru/x", "https://b.net.ru/s.ts", false},
+		{"https://a.net.ru/x", "https://cdn.a.net.ru/s.ts", true},
+		{"https://a.pp.ua/x", "https://b.pp.ua/s.ts", false},
+		{"https://net.ru/x", "https://a.net.ru/s.ts", false},
 		{"https://v.a.co.uk/x", "https://b.co.uk/s.ts", false},
 		{"https://www.a.ru/x", "https://S1.A.ru./s.ts", true},
 		{"https://a.ru/x", "https://b.ru/s.ts", false},

@@ -1120,18 +1120,22 @@ func streamType(ct string) string {
 }
 
 // siteOf is a host's site, for the Cookie rule: an IP as it is, a name by
-// its registrable domain (a.com.ua and b.com.ua are two). Only the suffixes
-// registries run count: a CDN's own (cloudfront.net) is one site, as its
-// hosts serve one source.
+// its registrable domain (a.com.ua and b.com.ua are two). A second-level
+// zone of a country anyone gets a name in (net.ru, pp.ua) counts as a
+// registry's suffix; another private one, as a CDN's (cloudfront.net), is
+// one site, as its hosts serve one source.
 func siteOf(host string) string {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if net.ParseIP(host) != nil {
 		return host
 	}
 	suffix, icann := publicsuffix.PublicSuffix(host)
-	for !icann && strings.Contains(suffix, ".") {
-		_, suffix, _ = strings.Cut(suffix, ".")
-		suffix, icann = publicsuffix.PublicSuffix(suffix)
+	for !icann {
+		_, parent, ok := strings.Cut(suffix, ".")
+		if !ok || len(parent) == 2 { // a country's: no dot, two letters
+			break
+		}
+		suffix, icann = publicsuffix.PublicSuffix(parent)
 	}
 	name, ok := strings.CutSuffix(host, "."+suffix)
 	if !ok {
