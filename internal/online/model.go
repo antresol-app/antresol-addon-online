@@ -171,11 +171,11 @@ type Season struct {
 	path   string
 }
 
-// Episode is a playable episode; its ref is a file ref.
 // episodeName is the name of an episode the source gives none (a catalog
 // key: Browse shows it in the request's language; the item id uses it as is).
 const episodeName = "Серия %d"
 
+// Episode is a playable episode; its ref is a file ref.
 type Episode struct {
 	Season     int      `json:"season"`
 	Episode    int      `json:"episode"`

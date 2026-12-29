@@ -96,7 +96,7 @@ func (s Settings) SetLampacSources(ctx context.Context, l LampacSources) error {
 }
 
 // LampacUID is the addon's own Lampac id (for accsdb's shared password),
-// made (16 random bytes, hex) on first use; renew makes a new one (an id
+// made (NewLampacUID) on first use; renew makes a new one (an id
 // whose shared-password time ran out cannot be registered again).
 func (s Settings) LampacUID(ctx context.Context, renew bool) (string, error) {
 	if !renew {

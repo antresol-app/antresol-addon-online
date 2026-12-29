@@ -419,7 +419,7 @@ var balanserRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 // Sources lists the working sources of a title: gate, ids, /lite/events
 // (within SourcesBudget), the show:true and non-rch ones in Lampac's
 // order, without the ones that answered lately that they need a Lampa
-// client (rch.go). A list is cached for 10 minutes.
+// client (rch.go). A list is cached for eventsTTL.
 func (s *Service) Sources(ctx context.Context, u User, kind string, tmdbID int) ([]Source, error) {
 	if !s.on() {
 		return nil, ErrOff

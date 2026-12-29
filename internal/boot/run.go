@@ -66,7 +66,8 @@ type Config struct {
 	UsersBudget time.Duration // 0: 10 s
 	Log         *slog.Logger
 	Now         func() time.Time
-	// OnReady is called once everything is up (main: addonkit.Ready.Set).
+	// OnReady is called once everything is up (the tests; main takes Run's
+	// return).
 	OnReady func()
 }
 
