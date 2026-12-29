@@ -20,7 +20,7 @@ type LampacSettings interface {
 	Sources(ctx context.Context) (boot.SourcesView, error)
 	SaveSources(ctx context.Context, in boot.SourcesSave) error
 	Conf() (lampacconf.View, error)
-	SaveConfSource(ctx context.Context, in lampacconf.SourceSave) error
+	SaveConfSource(ctx context.Context, in lampacconf.SourceSave) (unlisted bool, err error)
 	RemoveConfSource(name string) error
 	SaveConfProxy(in lampacconf.ProxySave) error
 }
@@ -99,28 +99,35 @@ func (a *API) putSources(w http.ResponseWriter, r *http.Request) {
 // getConf: GET /api/admin/lampac/conf — what Lampac's own init.conf says of
 // its sources' accounts and of the proxy, never a password or a token;
 // {state: "none"} without the folder shared with Lampac.
-func (a *API) getConf(w http.ResponseWriter, r *http.Request) {
+func (a *API) getConf(w http.ResponseWriter, r *http.Request) { a.writeConf(w, r, false) }
+
+func (a *API) writeConf(w http.ResponseWriter, r *http.Request, unlisted bool) {
 	v, err := a.d.Lampac.Conf()
 	if err != nil {
 		internalErr(w, r, "lampac's own settings", err)
 		return
 	}
-	addonkit.WriteJSON(w, http.StatusOK, v)
+	addonkit.WriteJSON(w, http.StatusOK, struct {
+		lampacconf.View
+		Unlisted bool `json:"unlisted,omitempty"`
+	}{v, unlisted})
 }
 
 // putConfSource: PUT /api/admin/lampac/conf/source {name, kind, login,
-// secret?, proxy} — written into init.conf; answers as getConf.
+// secret?, proxy} — written into init.conf; answers as getConf, with
+// unlisted: true for a name Lampac does not list (it may be misspelled).
 func (a *API) putConfSource(w http.ResponseWriter, r *http.Request) {
 	var in lampacconf.SourceSave
 	if !decode(w, r, &in) {
 		return
 	}
-	a.confSaved(w, r, a.d.Lampac.SaveConfSource(r.Context(), in))
+	unlisted, err := a.d.Lampac.SaveConfSource(r.Context(), in)
+	a.confSaved(w, r, unlisted, err)
 }
 
 // deleteConfSource: DELETE /api/admin/lampac/conf/source/{name}.
 func (a *API) deleteConfSource(w http.ResponseWriter, r *http.Request) {
-	a.confSaved(w, r, a.d.Lampac.RemoveConfSource(r.PathValue("name")))
+	a.confSaved(w, r, false, a.d.Lampac.RemoveConfSource(r.PathValue("name")))
 }
 
 // putConfProxy: PUT /api/admin/lampac/conf/proxy {url, username, password?};
@@ -130,15 +137,15 @@ func (a *API) putConfProxy(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	a.confSaved(w, r, a.d.Lampac.SaveConfProxy(in))
+	a.confSaved(w, r, false, a.d.Lampac.SaveConfProxy(in))
 }
 
-func (a *API) confSaved(w http.ResponseWriter, r *http.Request, err error) {
+func (a *API) confSaved(w http.ResponseWriter, r *http.Request, unlisted bool, err error) {
 	if err != nil {
 		settingsErr(w, r, "lampac's own settings", err)
 		return
 	}
-	a.getConf(w, r)
+	a.writeConf(w, r, unlisted)
 }
 
 func settingsErr(w http.ResponseWriter, r *http.Request, what string, err error) {

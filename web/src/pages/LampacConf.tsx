@@ -27,6 +27,8 @@ export function LampacConf({ onSaved }: { onSaved?: () => void }) {
   const [conf, setConf] = useState<Conf | null>(null)
   const [source, setSource] = useState<LampacConfSource | null>(null)
   const [proxy, setProxy] = useState(false)
+  // the name just saved that Lampac does not list
+  const [unlisted, setUnlisted] = useState('')
   useEffect(() => {
     const ac = new AbortController()
     lampacConf(ac.signal).then(setConf, () => {})
@@ -49,8 +51,9 @@ export function LampacConf({ onSaved }: { onSaved?: () => void }) {
       </GroupedSection>
     )
   }
-  const saved = (next: Conf) => {
+  const saved = (next: Conf, name = '') => {
     setConf(next)
+    setUnlisted(next.unlisted ? name : '')
     setSource(null)
     setProxy(false)
     onSaved?.()
@@ -68,6 +71,9 @@ export function LampacConf({ onSaved }: { onSaved?: () => void }) {
           <ListLinkRow label={t('conf.proxy')} value={conf.proxy.url || t('conf.proxy.none')} onOpen={() => setProxy(true)} />
         )}
       </GroupedSection>
+      <div className={m.subtitle} role="status">
+        {unlisted && t('conf.unlisted', { name: unlisted })}
+      </div>
       {source && <SourceSheet source={source} onClose={() => setSource(null)} onSaved={saved} />}
       {proxy && <ProxySheet proxy={conf.proxy} onClose={() => setProxy(false)} onSaved={saved} />}
     </>
@@ -131,7 +137,7 @@ function FormSheet({ title, ready, save, remove, onClose, onSaved, children }: {
   )
 }
 
-function SourceSheet({ source, onClose, onSaved }: { source: LampacConfSource; onClose: () => void; onSaved: (c: Conf) => void }) {
+function SourceSheet({ source, onClose, onSaved }: { source: LampacConfSource; onClose: () => void; onSaved: (c: Conf, name: string) => void }) {
   const t = useT()
   const fresh = source.name === ''
   const [name, setName] = useState(source.name)
@@ -148,7 +154,7 @@ function SourceSheet({ source, onClose, onSaved }: { source: LampacConfSource; o
       save={() => saveLampacConfSource({ name: name.trim(), kind, login: login.trim(), proxy, ...(secret !== '' ? { secret } : {}) })}
       remove={fresh ? undefined : () => removeLampacConfSource(source.name)}
       onClose={onClose}
-      onSaved={onSaved}
+      onSaved={(c) => onSaved(c, name.trim())}
     >
       {fresh && (
         <TextField label={t('conf.name')} hint={t('conf.name.hint')} value={name} autoFocus autoCapitalize="off" autoCorrect="off" spellCheck={false} onChange={(e) => setName(e.target.value)} />

@@ -251,6 +251,8 @@ export interface LampacConf {
     /** A list of the admin's own in the file: changed there only. */
     manual: boolean
   }
+  /** In the answer to a saved source: Lampac does not list its name, which may be misspelled. */
+  unlisted?: boolean
 }
 export type LampacSignIn = '' | 'login' | 'token'
 export interface LampacConfSource {

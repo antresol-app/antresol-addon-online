@@ -162,6 +162,16 @@ func (f *File) View() (View, error) {
 	return v, nil
 }
 
+// Has says whether the file has a section called name, whatever its case.
+func (f *File) Has(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d, err := f.read()
+	return err == nil && slices.ContainsFunc(d.root.Members, func(m hujson.ObjectMember) bool {
+		return strings.EqualFold(m.Name.Value.(hujson.Literal).String(), name)
+	})
+}
+
 // kindOf is how a source's section signs in; a token goes before a login.
 func kindOf(o *hujson.Object) string {
 	switch {

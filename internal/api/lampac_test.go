@@ -21,8 +21,8 @@ type fakeLampacSettings struct {
 }
 
 func (f *fakeLampacSettings) Conf() (lampacconf.View, error) { return f.conf.View() }
-func (f *fakeLampacSettings) SaveConfSource(_ context.Context, in lampacconf.SourceSave) error {
-	return f.conf.SaveSource(in, nil)
+func (f *fakeLampacSettings) SaveConfSource(_ context.Context, in lampacconf.SourceSave) (bool, error) {
+	return !f.conf.Has(in.Name), f.conf.SaveSource(in, nil)
 }
 func (f *fakeLampacSettings) RemoveConfSource(name string) error { return f.conf.RemoveSource(name) }
 func (f *fakeLampacSettings) SaveConfProxy(in lampacconf.ProxySave) error {
@@ -124,7 +124,8 @@ func TestLampacConfRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := e.do("PUT", p+"/source", `{"name":"Alpha","kind":"token","secret":"s3cret","proxy":true}`, admin)
-	if w.Code != 200 || strings.Contains(w.Body.String(), "s3cret") || !strings.Contains(w.Body.String(), `"secretSet":true`) {
+	if w.Code != 200 || strings.Contains(w.Body.String(), "s3cret") || !strings.Contains(w.Body.String(), `"secretSet":true`) ||
+		!strings.Contains(w.Body.String(), `"unlisted":true`) {
 		t.Fatalf("source: %d %s", w.Code, w.Body)
 	}
 	w = e.do("PUT", p+"/proxy", `{"url":"socks5://192.0.2.1:1080","username":"u","password":"s3cret"}`, admin)

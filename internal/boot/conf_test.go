@@ -57,7 +57,8 @@ func TestConfChangeAsksTheSourcesAgain(t *testing.T) {
 	secret := "x"
 	for i, change := range []func() error{
 		func() error {
-			return b.SaveConfSource(ctx, lampacconf.SourceSave{Name: "Alpha", Kind: lampacconf.KindToken, Secret: &secret})
+			_, err := b.SaveConfSource(ctx, lampacconf.SourceSave{Name: "Alpha", Kind: lampacconf.KindToken, Secret: &secret})
+			return err
 		},
 		func() error { return b.SaveConfProxy(lampacconf.ProxySave{URL: "socks5://192.0.2.1:1080"}) },
 		func() error { return b.RemoveConfSource("Alpha") },
@@ -79,5 +80,38 @@ func TestConfChangeAsksTheSourcesAgain(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if list(); asked.Load() != 4 {
 		t.Fatalf("asked %d times", asked.Load())
+	}
+}
+
+// A name that neither Lampac's list nor the file has is saved as typed, and
+// said to be so: once, since then the file has it.
+func TestConfSourceUnlisted(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lite/events" {
+			w.Write([]byte(`[{"name":"Alpha","url":"/lite/alpha","balanser":"alpha","show":true}]`))
+			return
+		}
+		w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "init.conf")
+	if err := os.WriteFile(path, []byte(`{"Gamma": {"host": "h"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := run(t, Config{DataDir: t.TempDir(), LampacURL: srv.URL + "/", LampacConf: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name     string
+		unlisted bool
+	}{{"alpha", false}, {"gamma", false}, {" beta ", true}, {"beta", false}} {
+		got, err := b.SaveConfSource(context.Background(), lampacconf.SourceSave{Name: c.name, Proxy: true})
+		if err != nil || got != c.unlisted {
+			t.Errorf("%q: unlisted %v, %v", c.name, got, err)
+		}
+	}
+	if got, err := b.SaveConfSource(context.Background(), lampacconf.SourceSave{Name: "delta"}); err == nil || got {
+		t.Errorf("a refused save: %v %v", got, err)
 	}
 }

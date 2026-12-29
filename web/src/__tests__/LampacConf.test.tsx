@@ -71,6 +71,24 @@ describe('Lampac’s own settings', () => {
     await waitFor(() => expect(calls).toEqual([{ url: `${X}/source`, method: 'PUT', body: { name: 'Beta', kind: 'login', login: 'me', secret: 'pw', proxy: false } }]))
   })
 
+  it('says that Lampac does not list a new source, until the next change', async () => {
+    let unlisted = true
+    serve(conf(), () => json(conf({ unlisted })))
+    const add = async () => {
+      await userEvent.click(await screen.findByText('Добавить источник…'))
+      const sheet = await screen.findByRole('dialog')
+      await userEvent.type(within(sheet).getByLabelText('Источник'), 'beta')
+      await userEvent.type(within(sheet).getByLabelText('Логин'), 'me')
+      await userEvent.type(within(sheet).getByLabelText('Пароль'), 'pw{Enter}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+    await add()
+    expect(screen.getByRole('status')).toHaveTextContent('Lampac пока не показывает источник «beta»')
+    unlisted = false
+    await add()
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+  })
+
   it('removes a source', async () => {
     const { calls } = serve(conf(), () => json(conf({ sources: [] })))
     await userEvent.click(await screen.findByText('Alpha'))

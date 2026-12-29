@@ -3,6 +3,8 @@ package boot
 import (
 	"cmp"
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/antresol-app/antresol-addon-online/internal/lampacconf"
@@ -20,8 +22,10 @@ func (b *Booted) Conf() (lampacconf.View, error) { return b.conf.View() }
 
 // SaveConfSource puts a source's account and proxy into init.conf. Lampac
 // tells the case of a section's name apart, so a new one is spelled as its
-// list of sources does, when it answers.
-func (b *Booted) SaveConfSource(ctx context.Context, in lampacconf.SourceSave) error {
+// list of sources does, when it answers. That list lacks the sources that are
+// off until they have an account: unlisted says that neither it nor the file
+// knew the name, so it is saved as typed and may be wrong.
+func (b *Booted) SaveConfSource(ctx context.Context, in lampacconf.SourceSave) (unlisted bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, knownWait)
 	defer cancel()
 	var known []string
@@ -32,7 +36,12 @@ func (b *Booted) SaveConfSource(ctx context.Context, in lampacconf.SourceSave) e
 			}
 		}
 	}
-	return b.confChanged(b.conf.SaveSource(in, known))
+	name := strings.TrimSpace(in.Name)
+	unlisted = !b.conf.Has(name) && !slices.ContainsFunc(known, func(n string) bool { return strings.EqualFold(n, name) })
+	if err := b.confChanged(b.conf.SaveSource(in, known)); err != nil {
+		return false, err
+	}
+	return unlisted, nil
 }
 
 // RemoveConfSource takes a source's account and proxy out of init.conf.

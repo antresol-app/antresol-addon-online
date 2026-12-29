@@ -75,7 +75,9 @@ Make the file first (Docker makes a folder in its place otherwise), then run
 - Lampac applies a change by itself within a few seconds, and keeps it through
   its updates: the file is yours, not the container's.
 - The source's name is the one of its section in Lampac's settings
-  ([the list](https://docs.lampac.dev/configuration/providers)).
+  ([the list](https://docs.lampac.dev/configuration/providers)), capital letters
+  included. The page corrects the case only of the sources that are on in
+  Lampac or already in the file.
 - A new account turns its source on, even one you had off in the file. When you
   remove the account, Lampac's own default decides again.
 - Passwords and tokens are kept in `init.conf` as Lampac reads them, in plain
