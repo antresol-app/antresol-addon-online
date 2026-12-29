@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/antresol-app/antresol-addon-online/internal/corecopy/i18n"
@@ -111,6 +112,7 @@ type Service struct {
 	flights   map[titleKey]*titleFlight
 	ids       *ttlCache[titleKey, [2]string]
 	events    *ttlCache[titleKey, []Source]
+	setup     atomic.Uint64 // how many times the sources' settings changed (SetupChanged)
 	levels    *ttlCache[string, []byte]
 	calls     *ttlCache[string, []byte]
 	up        upstream
@@ -446,7 +448,8 @@ func (s *Service) Sources(ctx context.Context, u User, kind string, tmdbID int) 
 	// the title page's background warm-up and the picker may ask at once;
 	// the flight fills the cache itself, so a warm-up or a request that
 	// went away still leaves the list for the next one
-	out, err := sharedDo(s, ctx, fmt.Sprintf("events %s %d", kind, tmdbID), func(ctx context.Context) ([]Source, error) {
+	setup := s.setup.Load()
+	out, err := sharedDo(s, ctx, fmt.Sprintf("events %d %s %d", setup, kind, tmdbID), func(ctx context.Context) ([]Source, error) {
 		evs, err := s.L.Events(ctx, q)
 		if err != nil {
 			return nil, err
@@ -454,6 +457,9 @@ func (s *Service) Sources(ctx context.Context, u User, kind string, tmdbID int) 
 		out := s.sourcesOf(evs, kind, tmdbID, q.values().Encode())
 		if len(out) > 0 {
 			s.events.put(k, out)
+			if s.setup.Load() != setup {
+				s.events.clear() // asked before the sources' settings changed
+			}
 		}
 		return out, nil
 	})

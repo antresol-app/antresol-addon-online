@@ -94,6 +94,8 @@ type Booted struct {
 	Helper *addonkit.HelperWatch
 	// conf is Lampac's own init.conf (Config.LampacConf).
 	conf *lampacconf.File
+	// confApplied is the wait of confChanged (0: the constant's).
+	confApplied time.Duration
 	// onChange (main, SetOnChange) is called with the new service after a
 	// change of the Lampac settings rebuilt it (nil when there is none now).
 	onChange func(*online.Service)
