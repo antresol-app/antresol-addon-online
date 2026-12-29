@@ -361,7 +361,7 @@ type doc struct {
 	bom  []byte
 	tree hujson.Value
 	root *hujson.Object
-	size int
+	raw  []byte // the file's bytes as read
 }
 
 var bom = []byte("\xef\xbb\xbf")
@@ -390,7 +390,7 @@ func (f *File) read() (*doc, error) {
 	if len(b) > maxSize {
 		return nil, errInvalid
 	}
-	d := &doc{size: len(b)}
+	d := &doc{raw: b}
 	if bytes.HasPrefix(b, bom) {
 		d.bom, b = bom, b[len(bom):]
 	}
@@ -429,31 +429,54 @@ func (f *File) change(fn func(root *hujson.Object) error) error {
 	if err != nil || !json.Valid(plain) {
 		return errors.New("lampac's init.conf: the change does not read back")
 	}
-	return f.write(append(bytes.Clone(d.bom), after...), d.size)
+	return f.write(append(bytes.Clone(d.bom), after...), d.raw)
 }
 
-// write puts b in the same file in one go, padded to the old length first,
-// so that Lampac never finds it empty or cut short.
-func (f *File) write(b []byte, old int) error {
+// write puts b in the same file in place of old, what it held.
+func (f *File) write(b, old []byte) error {
 	h, err := os.OpenFile(f.Path, os.O_WRONLY, 0)
 	if err != nil {
 		return fmt.Errorf("lampac's init.conf: %w", err)
 	}
 	defer h.Close()
-	padded := b
-	if n := old - len(b); n > 0 {
-		padded = append(bytes.Clone(b), bytes.Repeat([]byte(" "), n)...)
-	}
-	if _, err := h.WriteAt(padded, 0); err != nil {
-		return fmt.Errorf("lampac's init.conf: %w", err)
-	}
-	if err := h.Truncate(int64(len(b))); err != nil {
-		return fmt.Errorf("lampac's init.conf: %w", err)
-	}
-	if err := h.Sync(); err != nil {
+	if err := rewrite(h, b, old); err != nil {
 		return fmt.Errorf("lampac's init.conf: %w", err)
 	}
 	return h.Close()
+}
+
+// target is what rewrite needs of a file.
+type target interface {
+	io.WriterAt
+	Truncate(size int64) error
+	Sync() error
+}
+
+// rewrite puts b in h in one go, padded to the old length first, so that
+// Lampac never finds it empty or cut short. When that fails (a full disk) the
+// old bytes are put back.
+func rewrite(h target, b, old []byte) error {
+	put := func(b []byte, over int) error {
+		padded := b
+		if n := over - len(b); n > 0 {
+			padded = append(bytes.Clone(b), bytes.Repeat([]byte(" "), n)...)
+		}
+		if _, err := h.WriteAt(padded, 0); err != nil {
+			return err
+		}
+		if err := h.Truncate(int64(len(b))); err != nil {
+			return err
+		}
+		return h.Sync()
+	}
+	err := put(b, len(old))
+	if err == nil {
+		return nil
+	}
+	if back := put(old, 0); back != nil {
+		return fmt.Errorf("%w; the old text is not put back: %w", err, back)
+	}
+	return err
 }
 
 // spelled is name as the file writes it, else as known does, else as typed.

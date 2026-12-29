@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/tailscale/hujson"
@@ -308,6 +310,41 @@ func TestSameFile(t *testing.T) {
 	}
 	if got := text(t, f); got != `{"Alpha": {"token": "y",`+"\n    \"enable\": true}}" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// fullDisk is a file that takes no more than room bytes, and fails after them.
+type fullDisk struct {
+	b    []byte
+	room int
+}
+
+func (d *fullDisk) WriteAt(p []byte, off int64) (int, error) {
+	n := min(len(p), d.room-int(off))
+	d.b = append(d.b[:off], append(slices.Clone(p[:n]), d.b[min(len(d.b), int(off)+n):]...)...)
+	if n < len(p) {
+		return n, syscall.ENOSPC
+	}
+	return n, nil
+}
+func (d *fullDisk) Truncate(n int64) error { d.b = d.b[:n]; return nil }
+func (d *fullDisk) Sync() error            { return nil }
+
+// A write that fails half way leaves the file as it was, not half of each.
+func TestFailedWritePutsTheOldBack(t *testing.T) {
+	const old, next = `{"Alpha": {"token": "old"}}`, `{"Alpha": {"token": "new", "enable": true}}`
+	d := &fullDisk{b: []byte(old), room: len(old) + 4}
+	if err := rewrite(d, []byte(next), []byte(old)); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatal(err)
+	}
+	if string(d.b) != old {
+		t.Fatalf("left: %s", d.b)
+	}
+	d.room = 1000
+	for _, b := range []string{next, old} { // longer, then shorter
+		if err := rewrite(d, []byte(b), slices.Clone(d.b)); err != nil || string(d.b) != b {
+			t.Fatalf("%v %s", err, d.b)
+		}
 	}
 }
 
