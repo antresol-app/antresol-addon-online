@@ -1,3 +1,14 @@
+## 0.4.1
+
+- An account or a proxy changed on the settings page is in force for titles you have already opened within a few seconds, not hours later, and sources refused before the change are tried again.
+- Changing `init.conf` from the page keeps the comments around what it takes out, keeps a login beside a token, and puts the old text back when the disk is full. A source whose account is removed goes back to Lampac's own default instead of staying on.
+- The page says when Lampac does not list the source you have added: its name may be misspelled. It also says that the proxy carries the lists and links of a source, not the video.
+- When Lampac refuses your account, its sources are no longer taken for broken ones, so they are suggested again as soon as the account is put right.
+- A source's cookies no longer go to other sites under the same country suffix, such as `com.ua` or `co.uk`.
+- A player that stops reading a stream does not hold up the others.
+- The app's search no longer shows titles above the profile's rating limit.
+- A title added to the library gets its online place however long the watch history is.
+
 ## 0.4.0
 
 - Accounts of Lampac's sources and a proxy are set on the Online settings page. They are kept in Lampac's own `init.conf`, which applies them by itself and keeps them through its updates; the rest of the file stays as it is. This needs a folder shared between Antresol and Lampac: two lines in compose.yml, see the README. Without it everything works as before.
