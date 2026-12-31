@@ -1,0 +1,204 @@
+/* The core's poster shelf in «Поиск»'s centred column (components/Shelf,
+   Rail and Card): the same columns, gaps, type and lift. */
+.shelf {
+  --cols: 7;
+  --card-w: calc((100cqw - (var(--cols) - 1) * var(--shelf-gap)) / var(--cols));
+  container-type: inline-size;
+  margin-top: var(--section-gap);
+}
+.heading {
+  font: var(--t-title-2);
+  letter-spacing: var(--track-display);
+  margin-bottom: var(--s-0);
+}
+.viewport {
+  position: relative;
+}
+.list {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: var(--card-w);
+  gap: var(--shelf-gap);
+  margin: 0;
+  /* room for the hover lift and the focus ring */
+  padding: var(--s-3h) 0 var(--s-2h);
+  list-style: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.list::-webkit-scrollbar {
+  display: none;
+}
+.cell {
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+/* the chevrons: in the gutters, on the middle of the artwork */
+.viewport .pager {
+  position: absolute;
+  top: calc(var(--s-3h) + var(--card-w) * 1.5 / 2);
+  z-index: var(--z-above);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition:
+    opacity var(--d-base) var(--ease-out),
+    background-color var(--d-fast) var(--ease-out);
+}
+.viewport .pager[hidden] {
+  display: none;
+}
+.prev {
+  left: calc(-1 * var(--s-4));
+}
+.next {
+  right: calc(-1 * var(--s-4));
+}
+.viewport .pager:active {
+  transform: translateY(-50%) scale(0.94);
+}
+@media (hover: hover) and (pointer: fine) {
+  .viewport:hover .pager {
+    opacity: 1;
+  }
+}
+@media (hover: none), (max-width: 699px) {
+  .viewport .pager {
+    display: none;
+  }
+}
+
+.card {
+  display: block;
+  -webkit-tap-highlight-color: transparent;
+}
+.card:focus-visible {
+  outline: none;
+}
+.media {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--r-card);
+  background: var(--fill-3);
+  box-shadow: var(--shadow-card);
+  transform: translateZ(0);
+  transition:
+    transform var(--d-base) var(--ease-out),
+    box-shadow var(--d-base) var(--ease-out);
+}
+.media::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--artwork-outline);
+  pointer-events: none;
+}
+.media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+.fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 12%;
+  font: var(--t-headline);
+  color: var(--label-2);
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .card:hover .media {
+    transform: scale(var(--lift-scale));
+    box-shadow: var(--shadow-lift);
+  }
+}
+.card:focus-visible .media {
+  transform: scale(var(--focus-scale));
+  box-shadow: var(--shadow-lift);
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+.card:active .media {
+  transform: scale(0.98);
+  transition-duration: var(--d-fast);
+}
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-0);
+  padding: var(--s-2h) 0 0;
+  min-width: 0;
+}
+.name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: var(--t-subhead-medium);
+  letter-spacing: -0.01em;
+  color: var(--label);
+}
+.year {
+  font: var(--t-footnote);
+  color: var(--label-2);
+}
+
+/* loading: the shelf's shape, shown only if the answer takes a moment */
+.late {
+  animation: rise var(--d-base) var(--ease-out) var(--d-base) both;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.late .list {
+  overflow: hidden;
+}
+.skeletonHeading {
+  width: calc(var(--s-16) * 2);
+  height: var(--s-5);
+}
+.skeletonPoster {
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-card);
+}
+@media (prefers-reduced-motion: reduce) {
+  .late {
+    animation: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .shelf {
+    --cols: 6;
+  }
+}
+@media (max-width: 1099px) {
+  .shelf {
+    --cols: 5;
+  }
+}
+@media (max-width: 899px) {
+  .shelf {
+    --cols: 4;
+  }
+}
+/* a phone: the next card peeks, the row scrolls */
+@media (max-width: 699px) {
+  .shelf {
+    --cols: 2.25;
+  }
+}

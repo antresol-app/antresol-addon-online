@@ -3,6 +3,8 @@
 // (i18n.ts). The names of the keys follow the core's own catalogs where the
 // words are the same («common.*», «player.*»).
 const ru = {
+  'common.back': 'Назад',
+  'common.forward': 'Вперёд',
   'common.genericError': 'Что-то пошло не так. Попробуйте ещё раз.',
   'common.kind.episode': 'Серия',
   'common.kind.season': 'Сезон',
@@ -128,6 +130,8 @@ const ru = {
 export type Key = keyof typeof ru
 
 const en: Record<Key, string> = {
+  'common.back': 'Back',
+  'common.forward': 'Forward',
   'common.genericError': 'Something went wrong. Try again.',
   'common.kind.episode': 'Episode',
   'common.kind.season': 'Season',

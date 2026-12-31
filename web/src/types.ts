@@ -268,3 +268,14 @@ export interface LampacCheck {
   result: 'ok' | 'auth' | 'down' | 'error'
   sources: number
 }
+
+/** A title of GET x/app/search: a film or series to watch. */
+export interface SearchTitle {
+  kind: 'movie' | 'series'
+  tmdbId: number
+  title: string
+  year?: number
+  /** A picture's URL; absent: none. */
+  poster?: string
+  inLibrary: boolean
+}

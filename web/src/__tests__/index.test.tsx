@@ -53,6 +53,15 @@ describe('registerAddon("online")', () => {
     expect(c?.itemPanels?.[0]?.admin).toBeFalsy()
   })
 
+  it('registers a search block that only finds: it adds nothing', async () => {
+    await import('../index')
+    const blocks = contributionsOf('online')!.searchBlocks
+    expect(blocks).toHaveLength(1)
+    expect(blocks![0]!.adds).toBe(false)
+    expect(blocks![0]!.admin).toBeUndefined()
+    expect(typeof blocks![0]!.element).toBe('function')
+  })
+
   it('every label and title is a strings key with Russian and English words', async () => {
     await import('../index')
     const c = contributionsOf('online')!

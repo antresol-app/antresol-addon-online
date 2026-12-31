@@ -4,7 +4,7 @@
 // the admin's status and setting. The shapes are types.ts's.
 import { addonApi, ApiError, locale } from '@antresol/addon-sdk'
 import { tr } from './i18n'
-import type { LampacCheck, LampacConf, LampacConfSource, LampacSave, LampacSettings, LampacSourceRow, OnlineEntry, OnlineLevel, OnlinePlayRequest, OnlinePlayResponse, OnlineProgress, OnlineProgressSave, OnlineSettings, OnlineSource, OnlineStatus } from './types'
+import type { LampacCheck, LampacConf, LampacConfSource, LampacSave, LampacSettings, LampacSourceRow, OnlineEntry, OnlineLevel, OnlinePlayRequest, OnlinePlayResponse, OnlineProgress, OnlineProgressSave, OnlineSettings, OnlineSource, OnlineStatus, SearchTitle } from './types'
 
 export const ID = 'online'
 const api = addonApi(ID)
@@ -97,6 +97,9 @@ export const saveOnlineProgress = (p: OnlineProgressSave, keepalive = false): Pr
   keepalive ? leaving('PUT', 'progress', p) : api.put<void>('progress', p)
 /** Whether the way is offered: «Смотреть онлайн» is on and the sources are configured. */
 export const onlineAvailable = (signal?: AbortSignal) => api.get<{ available: boolean }>('available', signal).then((r) => r.available === true)
+
+/** The films and series TMDB knows by that name (the app protocol's search; 404 while the way is off). */
+export const searchTitles = (q: string, signal?: AbortSignal) => api.get<{ titles: SearchTitle[] }>(`app/search${qs({ q })}`, signal).then((r) => r.titles ?? [])
 
 // --- the admin's ---
 /** Is the sidecar there, how many sources it lists (answers whatever the setting). */

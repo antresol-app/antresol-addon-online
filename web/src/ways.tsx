@@ -88,6 +88,14 @@ export function resetAvailableForTests() {
   for (const l of listeners) l()
 }
 
+/** Whether the way is offered at all: false until the first answer says so. */
+export function useOffered(): boolean {
+  const answer = useSyncExternalStore(subscribe, snapshot, snapshot)
+  // refreshes a stale answer; the old one stays meanwhile, nothing moves
+  useEffect(() => void prefetchAvailable(), [])
+  return answer === true
+}
+
 /**
  * The way's `useAvailable`: `null` while the first answer is on its way (the
  * way is not offered yet), then whether «Смотреть онлайн» is on and
