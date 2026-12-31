@@ -21,7 +21,7 @@ const PREFER = ['online'] as const
 type PlayHow = { byHand: boolean; caps: OnlinePlayRequest['caps'] }
 
 /** «2160p» and «4K» over «1080p» over an unknown quality (mostly Full HD) over «720p», as the guide ranks them. */
-const rank = (q = '') => (/2160|4k|uhd/i.test(q) ? 4 : /1080/.test(q) ? 3 : /720/.test(q) ? 2 : /480/.test(q) ? 1 : 2.5)
+export const rank = (q = '') => (/2160|4k|uhd/i.test(q) ? 4 : /1080/.test(q) ? 3 : /720/.test(q) ? 2 : /480/.test(q) ? 1 : 2.5)
 
 /** The other providers' sources of the episode in src's voice and language, the better picture first. */
 function othersOf(ep: TitleEpisode, src: EpisodeSource): EpisodeSource[] {

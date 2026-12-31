@@ -54,7 +54,14 @@ export interface OnlinePlayState {
   episodes: OnlineEpisodeRef[]
   /** Where to start, seconds (else the saved position). */
   startSec?: number
+  /** The app chose the source (a «Продолжить» card): another may take its place. */
+  auto?: boolean
+  /** The same film or episode in other sources, best first (the remembered one could not be browsed). */
+  others?: OnlineSourcePlay[]
 }
+
+/** The part of OnlinePlayState that is one source's own. */
+export type OnlineSourcePlay = Pick<OnlinePlayState, 'ref' | 'quality' | 'subtitle' | 'season' | 'episode' | 'source' | 'voice' | 'voices' | 'episodes'>
 
 export interface OnlineEpisodeRef {
   season: number

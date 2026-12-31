@@ -3,7 +3,10 @@
 // play in the router state. Without it (a «Продолжить просмотр» card:
 // ?s=&e=&t=) the remembered source, voice and quality are looked up again;
 // when that fails — the source or the episode is gone — the title page opens
-// with the picker.
+// with the picker. The app chose that source, not the viewer: when it does
+// not list or play, another one in the same voice takes its place, as for a
+// tap on an episode (POST x/play's `auto` and `next`). A state handed over
+// by the picker or the episode guide plays its own source only.
 //
 // Progress goes to x/progress every 10 s, on pause and on close, with the
 // episode the source lists next. A save the server cannot take now (503,
@@ -13,19 +16,20 @@
 // answer gives the play ref of what plays (`sendRef`), and the offer carries
 // it with the title, so the TV's profile opens the same stream. Until the
 // server gave one there is nothing to send and no button.
-import { core, ui, useUser, yieldSession, type MediaFile, type PlayerProps, type PlayRequest, type StreamPlayback, type UpNext } from '@antresol/addon-sdk'
+import { ApiError, core, ui, useUser, yieldSession, type MediaFile, type PlayerProps, type PlayRequest, type StreamPlayback, type UpNext } from '@antresol/addon-sdk'
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ID, onlinePlay, onlineProgress, onlineSource, onlineSources, onlineStop, replaceSourceChoice } from './api'
 import { settlePick } from './picks'
-import { descend, descendToHabit, episodeSubtitle, fileVoice, notBegun, OnlineSheet, playPath, voicesOf, type Descended, type OnlinePlayState } from './OnlineSheet'
+import { rank } from './episodes'
+import { descend, descendToHabit, episodeSubtitle, fileVoice, notBegun, OnlineSheet, playPath, voicesOf, type Descended, type OnlinePlayState, type OnlineSourcePlay } from './OnlineSheet'
 import sheet from './OnlineSheet.module.css'
 import styles from './OnlinePlayer.module.css'
 import { takeOpened } from './offer'
 import { flushPending, saveOnline, usePendingRetry } from './pendingProgress'
 import { useT } from './i18n'
 import { setTitle as setWindowTitle } from './title'
-import type { OnlineSource } from './types'
+import type { OnlinePlayRequest, OnlinePlayResponse, OnlineSource } from './types'
 import { WATCH_WAY } from './ways'
 
 const { Button, Player, Spinner } = ui
@@ -39,23 +43,112 @@ export const pickerHref = (kind: Kind, tmdbId: number) => `/title/${kind}/${tmdb
 
 // ---------- resuming without the picker ----------
 
+/** What to play in any source: the voice and quality wanted, and the episode (a film: 0, 0). */
+interface Want {
+  voice: string
+  quality: string
+  season: number
+  episode: number
+}
+
+type Down = (ref: string) => Promise<Descended & { habit?: string }>
+
+/** A browsed source as something to play. Throws when it lacks what is wanted. */
+function choose(kind: Kind, source: string, d: Descended & { habit?: string }, want: Want): OnlineSourcePlay {
+  const lv = d.level
+  if (kind === 'movie') {
+    if (lv.level !== 'movie') throw new Error('not a film')
+    const files = (lv.files ?? []).filter((f) => !f.unsupported)
+    const active = (lv.voices ?? []).find((v) => v.active)?.name
+    const f = want.voice && !active ? files.find((x) => fileVoice(x) === want.voice) : files[0]
+    if (!f || (active && want.voice && active !== want.voice)) throw new Error('voice gone')
+    return {
+      ref: f.ref,
+      quality: f.qualities.includes(want.quality) ? want.quality : '',
+      season: 0,
+      episode: 0,
+      source,
+      voice: active || fileVoice(f),
+      voices: files.map(fileVoice),
+      episodes: [],
+    }
+  }
+  if (lv.level !== 'episodes') throw new Error('not a season')
+  const active = voicesActive(d)
+  const voice = d.habit || want.voice
+  if (voice && active && active !== voice) throw new Error('voice gone')
+  const eps = (lv.episodes ?? []).filter((x) => !x.unsupported)
+  // an optimistic «next episode» may not exist in this source
+  const ep = eps.find((x) => x.season === want.season && x.episode === want.episode)
+  if (!ep) throw new Error('episode gone')
+  return {
+    ref: ep.ref,
+    quality: ep.qualities.includes(want.quality) ? want.quality : '',
+    subtitle: episodeSubtitle(ep.season, ep.episode),
+    season: ep.season,
+    episode: ep.episode,
+    source,
+    voice: active || voice,
+    voices: voicesOf(d).map((v) => v.name),
+    episodes: eps.map((x) => ({ season: x.season, episode: x.episode, name: x.name, ref: x.ref })),
+  }
+}
+
+const voicesActive = (d: Descended) =>
+  ((d.level.voices?.length ? d.level.voices : d.seasons?.voices) ?? []).find((v) => v.active)?.name ?? ''
+
+/** The error is of the one source, another may play (the server's sourceErr). */
+const sourceFailed = (e: unknown) => e instanceof ApiError && [404, 415, 502].includes(e.status)
+
+/** How many sources are browsed at once, and at most: they share the profile's Lampac slots. */
+const OTHERS_PARALLEL = 2
+const OTHERS_MAX = 8
+
+/**
+ * The same film or episode in `voice` from other sources than `skip` and the
+ * refused ones, the better picture first: those of the first sources asked
+ * that have it.
+ */
+async function otherSources(kind: Kind, tmdbId: number, skip: string, down: Down, want: Want, signal?: AbortSignal): Promise<OnlineSourcePlay[]> {
+  const list = (await onlineSources(kind, tmdbId, signal))
+    .filter((s) => s.id !== skip && !s.refused)
+    .sort((a, b) => rank(b.quality) - rank(a.quality))
+    .slice(0, OTHERS_MAX)
+  const one = async (src: OnlineSource) => {
+    const d = await down(src.ref)
+    const it = choose(kind, src.id, d, want)
+    // the very voice: a source that names none is not taken for it
+    return (kind === 'series' ? voicesActive(d) : it.voice) === (d.habit || want.voice) ? [it] : []
+  }
+  for (let i = 0; i < list.length; i += OTHERS_PARALLEL) {
+    const found = (await Promise.all(list.slice(i, i + OTHERS_PARALLEL).map((s) => one(s).catch(() => [])))).flat()
+    if (found.length > 0 || signal?.aborted) return found
+  }
+  return []
+}
+
 /**
  * The remembered choices of a title played again: its source, voice,
  * season/episode and quality, browsed fresh (refs are never stored). The
  * source's ref is asked for alone (no wait for the list of sources, 3–10
- * s); when that source does not answer, the list decides. Throws when
- * anything is gone.
+ * s); when that source does not answer, the list decides, and when it cannot
+ * be browsed, another with that voice is taken (`others`: the next ones).
+ * Throws when anything is gone.
  */
 export async function resumeChoice(kind: Kind, tmdbId: number, season: number, episode: number, signal?: AbortSignal): Promise<OnlinePlayState> {
   const prog = await onlineProgress(kind, tmdbId, signal)
   const last = prog.last
   if (!last?.source) throw new Error('nothing remembered')
-  const want = kind === 'series' ? { s: season || last.season, e: episode || last.episode } : { s: 0, e: 0 }
-  const wanted = { voice: last.voice || undefined, season: want.s, episode: want.e }
+  const want: Want = {
+    voice: last.voice,
+    quality: last.quality,
+    season: kind === 'series' ? season || last.season : 0,
+    episode: kind === 'series' ? episode || last.episode : 0,
+  }
+  const wanted = { voice: want.voice || undefined, season: want.season, episode: want.episode }
   // an episode not begun starts in the series' habitual voice
-  const fresh = kind === 'series' && notBegun(prog.entries ?? [], want.s, want.e)
-  const goDown = (ref: string): Promise<Descended & { habit?: string }> =>
-    fresh ? descendToHabit(tmdbId, ref, wanted, signal) : descend(ref, wanted, signal)
+  const fresh = kind === 'series' && notBegun(prog.entries ?? [], want.season, want.episode)
+  const goDown: Down = (ref) => (fresh ? descendToHabit(tmdbId, ref, wanted, signal) : descend(ref, wanted, signal))
   let src: OnlineSource | undefined
   let d: Descended & { habit?: string }
   try {
@@ -65,51 +158,44 @@ export async function resumeChoice(kind: Kind, tmdbId: number, season: number, e
     if (signal?.aborted) throw e
     src = (await onlineSources(kind, tmdbId, signal)).find((s) => s.id === last.source)
     if (!src) throw new Error('source gone')
-    d = await goDown(src.ref)
-  }
-  const lv = d.level
-  if (kind === 'movie') {
-    if (lv.level !== 'movie') throw new Error('not a film')
-    const files = (lv.files ?? []).filter((f) => !f.unsupported)
-    const active = (lv.voices ?? []).find((v) => v.active)?.name
-    const f = last.voice && !active ? files.find((x) => fileVoice(x) === last.voice) : files[0]
-    if (!f || (active && last.voice && active !== last.voice)) throw new Error('voice gone')
-    return {
-      ref: f.ref,
-      quality: f.qualities.includes(last.quality) ? last.quality : '',
-      title: '',
-      season: 0,
-      episode: 0,
-      source: src.id,
-      voice: active || fileVoice(f),
-      voices: files.map(fileVoice),
-      episodes: [],
+    try {
+      d = await goDown(src.ref)
+    } catch (failure) {
+      if (signal?.aborted || !sourceFailed(failure)) throw failure
+      const [first, ...others] = await otherSources(kind, tmdbId, last.source, goDown, want, signal).catch(() => [])
+      if (!first) throw failure
+      return { ...first, title: '', others }
     }
   }
-  if (lv.level !== 'episodes') throw new Error('not a season')
-  const active = voicesActive(d)
-  const voice = d.habit || last.voice
-  if (voice && active && active !== voice) throw new Error('voice gone')
-  const eps = (lv.episodes ?? []).filter((x) => !x.unsupported)
-  // an optimistic «next episode» may not exist in this source
-  const ep = eps.find((x) => x.season === want.s && x.episode === want.e)
-  if (!ep) throw new Error('episode gone')
-  return {
-    ref: ep.ref,
-    quality: ep.qualities.includes(last.quality) ? last.quality : '',
-    title: '',
-    subtitle: episodeSubtitle(ep.season, ep.episode),
-    season: ep.season,
-    episode: ep.episode,
-    source: src.id,
-    voice: active || voice,
-    voices: voicesOf(d).map((v) => v.name),
-    episodes: eps.map((x) => ({ season: x.season, episode: x.episode, name: x.name, ref: x.ref })),
-  }
+  return { ...choose(kind, src.id, d, want), title: '' }
 }
 
-const voicesActive = (d: Descended) =>
-  ((d.level.voices?.length ? d.level.voices : d.seasons?.voices) ?? []).find((v) => v.active)?.name ?? ''
+/**
+ * The first play of an `auto` state: the server may answer with another of the
+ * refs named (`played`). The remembered source is asked alone; only when it
+ * fails are the others looked for, and they are asked the same way.
+ */
+async function playAuto(kind: Kind, tmdbId: number, state: OnlinePlayState, req: OnlinePlayRequest): Promise<{ answer: OnlinePlayResponse; plays: OnlineSourcePlay }> {
+  const ask = async (first: OnlineSourcePlay, rest: OnlineSourcePlay[]) => {
+    const next = rest.map((x) => x.ref)
+    const answer = await onlinePlay({ ...req, ref: first.ref, auto: true, ...(next.length > 0 ? { next } : {}) })
+    return { answer, plays: rest.find((x) => x.ref === answer.played) ?? first }
+  }
+  try {
+    return await ask(state, state.others ?? [])
+  } catch (e) {
+    // `others`: the remembered source is out already, these were looked for
+    if (state.others || !sourceFailed(e)) throw e
+    const want = { voice: state.voice, quality: req.quality ?? '', season: state.season, episode: state.episode }
+    const down: Down = (ref) => descend(ref, { voice: state.voice || undefined, season: state.season })
+    const [first, ...rest] = await otherSources(kind, tmdbId, state.source, down, want).catch(() => [])
+    if (!first) throw e
+    // none of them either: the remembered source's failure is the one to tell
+    return ask(first, rest).catch(() => {
+      throw e
+    })
+  }
+}
 
 // ---------- the route ----------
 
@@ -139,7 +225,7 @@ export function OnlinePlayer() {
     flushPending(userId, () => !ac.signal.aborted)
       .then(() => resumeChoice(kind, tmdbId, s, e, ac.signal))
       .then(
-      (st) => setResumed({ ...st, title: given?.title ?? '', poster: given?.poster, startSec: t > 0 ? t : undefined }),
+      (st) => setResumed({ ...st, title: given?.title ?? '', poster: given?.poster, startSec: t > 0 ? t : undefined, auto: true }),
       () => !ac.signal.aborted && navigate(pickerHref(kind, tmdbId), { replace: true }),
     )
     return () => ac.abort()
@@ -173,6 +259,9 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
   const [picking, setPicking] = useState(false)
   const [title, setTitle] = useState(state.title)
   const quality = useRef(state.quality)
+  // what plays: the state handed over, or the source that took its place
+  const [live, setLive] = useState(state)
+  const liveRef = useRef(state)
   const replaced = useRef(false)
   // the play ref of what plays now (each play answer brings its own: another quality is another ref)
   const [sendRef, setSendRef] = useState<string | undefined>()
@@ -208,31 +297,38 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
     return () => ac.abort()
   }, [kind, tmdbId, state.title])
 
-  const idx = state.episodes.findIndex((e) => e.season === state.season && e.episode === state.episode)
-  const nextEp = idx >= 0 ? state.episodes[idx + 1] : undefined
+  const idx = live.episodes.findIndex((e) => e.season === live.season && e.episode === live.episode)
+  const nextEp = idx >= 0 ? live.episodes[idx + 1] : undefined
 
+  // One saver for the whole session, reading what plays when it saves: a new
+  // one would make the player send a last position with the old one, against
+  // the source that gave way.
   const saver = useCallback(
-    (positionMs: number, durationMs: number, keepalive: boolean) =>
-      saveOnline(
+    (positionMs: number, durationMs: number, keepalive: boolean) => {
+      const s = liveRef.current
+      const at = s.episodes.findIndex((e) => e.season === s.season && e.episode === s.episode)
+      const after = at >= 0 ? s.episodes[at + 1] : undefined
+      return saveOnline(
         userId,
         {
           kind,
           tmdbId,
-          season: state.season,
-          episode: state.episode,
+          season: s.season,
+          episode: s.episode,
           positionMs,
           durationMs,
-          source: state.source,
-          voice: state.voice,
-          ...(state.byHand ? { byHand: true } : {}),
-          ...(state.voices?.length ? { voices: state.voices } : {}),
+          source: s.source,
+          voice: s.voice,
+          ...(s.byHand ? { byHand: true } : {}),
+          ...(s.voices?.length ? { voices: s.voices } : {}),
           quality: quality.current,
-          ...(kind === 'series' && nextEp ? { nextSeason: nextEp.season, nextEpisode: nextEp.episode } : {}),
-          ...(kind === 'series' && idx >= 0 && !nextEp ? { lastListed: true } : {}),
+          ...(kind === 'series' && after ? { nextSeason: after.season, nextEpisode: after.episode } : {}),
+          ...(kind === 'series' && at >= 0 && !after ? { lastListed: true } : {}),
         },
         keepalive,
-      ),
-    [kind, tmdbId, state, nextEp, idx, userId],
+      )
+    },
+    [kind, tmdbId, userId],
   )
 
   const close = useCallback(() => {
@@ -256,36 +352,46 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
 
   const start = useCallback(
     (_f: MediaFile, body: PlayRequest) => {
+      const s = liveRef.current
       const asked = typeof body.quality === 'string' ? body.quality : quality.current
+      const first = !body.replaceSession && !body.refresh
       // the first play of an offer: its stream is already open
-      const ready = body.replaceSession || body.refresh ? null : takeOpened(state.ref, asked)
+      const ready = first ? takeOpened(s.ref, asked) : null
+      const req: OnlinePlayRequest = {
+        ref: s.ref,
+        quality: asked,
+        startSec: body.startSec,
+        caps: body.caps,
+        replaceSession: body.replaceSession,
+        refresh: body.refresh,
+      }
       const play = ready
-        ? Promise.resolve(ready)
-        : onlinePlay({
-            ref: state.ref,
-            quality: asked,
-            startSec: body.startSec,
-            caps: body.caps,
-            replaceSession: body.replaceSession,
-            refresh: body.refresh,
-          })
+        ? Promise.resolve({ answer: ready, plays: s })
+        : first && s.auto
+          ? playAuto(kind, tmdbId, s, req)
+          : onlinePlay(req).then((answer) => ({ answer, plays: s }))
       return play.then(
-        (answer) => {
+        ({ answer, plays }) => {
+          if (plays !== s) {
+            liveRef.current = { ...s, ...plays, others: undefined }
+            quality.current = plays.quality
+            setLive(liveRef.current)
+          }
           setSendRef(answer.sendRef || undefined)
-          settlePick(state.ref)
-          if (state.picked && state.source && !replaced.current) {
+          settlePick(s.ref)
+          if (s.picked && s.source && !replaced.current) {
             replaced.current = true
-            replaceSourceChoice(kind, tmdbId, { provider: state.source, voice: state.voice || undefined, quality: asked || undefined }).catch(() => {})
+            replaceSourceChoice(kind, tmdbId, { provider: s.source, voice: s.voice || undefined, quality: asked || undefined }).catch(() => {})
           }
           return answer
         },
         (e: unknown) => {
-          settlePick(state.ref, e ?? new Error('not started'))
+          settlePick(s.ref, e ?? new Error('not started'))
           throw e
         },
       )
     },
-    [state, kind, tmdbId],
+    [kind, tmdbId],
   )
   // «Продолжить на TV»: this episode or film, from where it is now; a film is sent without season and episode
   const sendTo = useMemo<SendTo | undefined>(
@@ -297,14 +403,14 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
               way: WATCH_WAY,
               kind,
               tmdbId,
-              ...(kind === 'series' ? { season: state.season, episode: state.episode } : {}),
+              ...(kind === 'series' ? { season: live.season, episode: live.episode } : {}),
               ref: sendRef,
               title: title || undefined,
-              poster: state.poster,
+              poster: live.poster,
             },
           }
         : undefined,
-    [sendRef, kind, tmdbId, state.season, state.episode, state.poster, title],
+    [sendRef, kind, tmdbId, live.season, live.episode, live.poster, title],
   )
   // One part, named after the title (usePlayback loads once per mount).
   const parts = useMemo<MediaFile[]>(() => [{ id: 0, name: title, size: 0, audio: [], subs: [] }], [title])
@@ -318,9 +424,10 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
           navigate(playPath(kind, tmdbId), {
             replace: true,
             state: {
-              ...state,
+              ...live,
               byHand: false,
               picked: false,
+              others: undefined,
               ref: nextEp.ref,
               quality: quality.current,
               title,
@@ -346,7 +453,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
       <Player
         itemId={0}
         title={title || t('common.watchOnline')}
-        subtitle={state.subtitle}
+        subtitle={live.subtitle}
         artwork={state.poster}
         parts={parts}
         startSec={startSec}
@@ -370,7 +477,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
               title={title}
               poster={state.poster}
               replace
-              playing={{ season: state.season, episode: state.episode, source: state.source, voice: state.voice, position }}
+              playing={{ season: live.season, episode: live.episode, source: live.source, voice: live.voice, position }}
               container={root}
               onClose={() => setPicking(false)}
             />
