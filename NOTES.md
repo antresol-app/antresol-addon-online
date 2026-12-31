@@ -1,3 +1,7 @@
+## 0.4.3
+
+- Search in the browser lists films and series to watch online under what the library has. While another addon's own search block finds the same titles, only that one is shown. Needs Antresol 0.8.121.
+
 ## 0.4.2
 
 - A source that gives another video in place of the one asked for, the same file for every episode, is passed over and left alone for half an hour, two hours at most. It is told by the file itself: the first film with such a file may still play until the file is known.
