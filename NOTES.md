@@ -1,3 +1,7 @@
+## 0.4.5
+
+- A «Continue» card in the browser starts another source in the same voice when the remembered one does not play, from the same place, as a tap on an episode does. A source just picked by hand is still played alone.
+
 ## 0.4.4
 
 - An episode starts sooner when its source does not play. A source that refused the title lately is passed over at once, and the others in the same voice are asked together instead of one after another.
