@@ -313,7 +313,7 @@ func (p *Proxy) Open(u int64, r Resolved, replace string) (string, error) {
 			p.mu.Unlock()
 		})
 	}
-	s.r.root = nil
+	s.r.root, s.r.print, s.r.other = nil, nil, nil
 	s.rootSite = r.CookieSite
 	if s.rootSite == "" {
 		s.rootSite = siteOfURL(r.URL)

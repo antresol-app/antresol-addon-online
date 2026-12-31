@@ -130,6 +130,14 @@ func (b *Booted) build(conn *lampacConn) *online.Service {
 		svc.SaveRefused = func(ctx context.Context, marks []online.RefusedMark) error {
 			return b.Settings.SetRefusedSources(ctx, at, marks)
 		}
+		// and the files told for substitutes
+		svc.LoadPrints = func(ctx context.Context) (marks []online.PrintMark, err error) {
+			err = b.Settings.SourcePrints(ctx, at, &marks)
+			return marks, err
+		}
+		svc.SavePrints = func(ctx context.Context, marks []online.PrintMark) error {
+			return b.Settings.SetSourcePrints(ctx, at, marks)
+		}
 	}
 	b.conn.Store(conn)
 	b.svc.Store(svc)

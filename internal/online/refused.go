@@ -158,6 +158,12 @@ func (s *Service) isRefused(k offerKey) bool {
 	return now.Before(s.refused[k].Until) || now.Before(s.refused[offerKey{source: k.source}].Until)
 }
 
+// Refused: the source is not to be taken for the title by itself now.
+func (s *Service) Refused(kind string, tmdbID int, source string) bool {
+	s.init()
+	return s.isRefused(offerKey{kind, tmdbID, source})
+}
+
 // loadRefused reads the saved marks (init).
 func (s *Service) loadRefused() {
 	if s.LoadRefused == nil {
@@ -211,14 +217,14 @@ func (s *Service) saveRefused() {
 }
 
 // CheckMedia asks for the first bytes of the first segments of an HLS stream:
-// one, then the next ones at once.
+// one, then the next ones at once. A stream that is one file is checked for a
+// substitute (checkFile).
 // It fails, and remembers the refusal, only when the source refuses them; what
 // it cannot learn in mediaCheckTime is the player's to find out.
 func (s *Service) CheckMedia(ctx context.Context, r Resolved) error {
 	s.init()
 	if r.Kind != "hls" {
-		s.noteGiven(r.Ctx)
-		return nil // its probe read media already
+		return s.checkFile(ctx, r)
 	}
 	ctx, cancel := context.WithTimeout(ctx, mediaCheckTime)
 	defer cancel()

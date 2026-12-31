@@ -207,3 +207,23 @@ func TestRefusedSources(t *testing.T) {
 		t.Fatal("a stored value that is not JSON was used")
 	}
 }
+
+// The fingerprints are kept apart from the refusals, per Lampac as they are.
+func TestSourcePrints(t *testing.T) {
+	ctx := context.Background()
+	s := Settings{DB: openDB(t).DB}
+	const one, two = "http://lampac:9118", "http://other:9118"
+	if err := s.SetSourcePrints(ctx, one, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := s.RefusedSources(ctx, one, &got); err != nil || got != nil {
+		t.Fatalf("among the refusals: %v %v", got, err)
+	}
+	if err := s.SourcePrints(ctx, two, &got); err != nil || got != nil {
+		t.Fatalf("another Lampac: %v %v", got, err)
+	}
+	if err := s.SourcePrints(ctx, one, &got); err != nil || len(got) != 1 || got[0] != "a" {
+		t.Fatalf("saved: %v %v", got, err)
+	}
+}

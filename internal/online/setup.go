@@ -32,6 +32,12 @@ func (s *Service) SetupChanged() {
 		s.saveRch(nil, ver)
 	}
 
+	// the substitutes stay known (they are files); what was proven is asked anew
+	s.pmu.Lock()
+	clear(s.proven)
+	clear(s.substituted)
+	s.pmu.Unlock()
+
 	s.fmu.Lock()
 	if len(s.refused) == 0 {
 		s.fmu.Unlock()

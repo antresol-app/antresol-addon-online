@@ -140,6 +140,18 @@ type Service struct {
 	fsmu        sync.Mutex // saves, one at a time
 	fsaved      uint64     // the revision last saved (under fsmu)
 
+	pmu         sync.Mutex
+	prints      map[printKey]PrintMark // the files the sources gave (substitute.go)
+	proven      map[string]time.Time   // source → when its file last differed from another episode's
+	substituted map[string]time.Time   // source → when it last gave a substitute
+	pver        uint64                 // prints' revision, for the saves (under pmu)
+	// LoadPrints and SavePrints keep those files across restarts, for this
+	// Lampac (nil: in memory only).
+	LoadPrints func(ctx context.Context) ([]PrintMark, error)
+	SavePrints func(ctx context.Context, marks []PrintMark) error
+	psmu       sync.Mutex // saves, one at a time
+	psaved     uint64     // the revision last saved (under psmu)
+
 	// the lookups of WayOffers (ways.go), by question, and each profile's one
 	// slot for them
 	wmu      sync.Mutex
@@ -210,6 +222,7 @@ func (s *Service) init() {
 		s.loadKnown()
 		s.loadRch()
 		s.loadRefused()
+		s.loadPrints()
 		if s.Proxy != nil && s.Proxy.Subs == nil {
 			s.Proxy.Subs = s.Subs // before the first session opens
 		}
@@ -946,6 +959,11 @@ type Resolved struct {
 	// root: the playlist at URL as the probe reads it (nil: not kept),
 	// for the proxy's first request.
 	root *rootRead
+	// print is the fingerprint of an MP4 at URL as the probe reads it (nil:
+	// none), and other reads that of another episode of its season (nil:
+	// there is none), for CheckMedia (substitute.go).
+	print *printRead
+	other func(context.Context) (string, Video, bool)
 }
 
 const (
@@ -1053,12 +1071,7 @@ func (s *Service) Resolve(ctx context.Context, u User, ref, quality string, bypa
 	if len(quals) == 0 {
 		quals = []QualityURLs{{URLs: item.URLs}}
 	}
-	site := ""
-	if len(item.URLs) > 0 {
-		site = siteOfURL(item.URLs[0])
-	} else if len(quals[0].URLs) > 0 {
-		site = siteOfURL(quals[0].URLs[0])
-	}
+	site := itemSite(item)
 	qk := qualityKey{u.ID, rc.Kind, rc.TMDBID}
 	asked := indexOf(quals, quality)
 	sawDASH, failed := false, 0
@@ -1097,8 +1110,12 @@ func (s *Service) Resolve(ctx context.Context, u User, ref, quality string, bypa
 			case <-time.After(subsCallWait):
 			}
 		}
+		var other func(context.Context) (string, Video, bool)
+		if pr.print != nil {
+			other = s.otherEpisode(lv, rc, u.ID, quals[c.quality].Name)
+		}
 		return Resolved{Kind: pr.kind, URL: c.raw, Headers: s.withReferer(h, c.raw), Subtitles: subs, Qualities: names(item.Qualities),
-			Quality: quals[c.quality].Name, Ctx: rc, CookieSite: site, root: pr.root}, nil
+			Quality: quals[c.quality].Name, Ctx: rc, CookieSite: site, root: pr.root, print: pr.print, other: other}, nil
 	}
 	sawDASH, failed = sawDASH || dash, failed+bad
 	if sawDASH && failed == 0 {
@@ -1167,7 +1184,7 @@ func (s *Service) race(ctx context.Context, cands []candidate, headers func(cand
 	start()
 	for {
 		if b := best(); b >= 0 {
-			ok[b].keepRoot()
+			ok[b].keep()
 			return b, ok[b], dash, failed, nil
 		}
 		if len(pending) == 0 && next >= len(cands) {
@@ -1204,7 +1221,7 @@ func (s *Service) race(ctx context.Context, cands []candidate, headers func(cand
 		case <-grace:
 			for i := 0; i < next; i++ { // the earlier ones had their time
 				if _, good := ok[i]; good {
-					ok[i].keepRoot()
+					ok[i].keep()
 					return i, ok[i], dash, failed, nil
 				}
 			}
@@ -1283,12 +1300,13 @@ func (s *Service) subtitlesCall(ctx context.Context, raw string, rc RefContext) 
 	return parseSubs(b)
 }
 
-// probed is what a probe found: the kind ("hls" or "mp4") and, for a
-// playlist answered with 200, its read (the proxy serves its first
-// request from it).
+// probed is what a probe found: the kind ("hls" or "mp4"); for a playlist
+// answered with 200, its read (the proxy serves its first request from it);
+// for an MP4 of a known size, the read of its fingerprint.
 type probed struct {
-	kind string
-	root *rootRead
+	kind  string
+	root  *rootRead
+	print *printRead
 }
 
 // rootRead is a root playlist being read after its probe answered: b
@@ -1302,10 +1320,13 @@ type rootRead struct {
 	keep func() bool
 }
 
-// keepRoot detaches the winner's root read from the race (nil: none).
-func (pr probed) keepRoot() {
+// keep detaches the winner's background read from the race (nil: none).
+func (pr probed) keep() {
 	if pr.root != nil && pr.root.keep != nil {
 		pr.root.keep()
+	}
+	if pr.print != nil {
+		pr.print.keep()
 	}
 }
 
@@ -1313,7 +1334,8 @@ func (pr probed) keepRoot() {
 // DASH, an error otherwise. It answers as soon as the first bytes say
 // which; the rest of a playlist answered with 200 is read in the
 // background (within maxPlaylist and rootReadTime; otherwise it is only
-// not kept), while ctx lasts unless the read is kept.
+// not kept), while ctx lasts unless the read is kept. So are the first bytes
+// of an MP4 for its fingerprint (within printReadTime).
 func (s *Service) probe(ctx context.Context, raw string, h http.Header) (probed, error) {
 	bctx, bcancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
 	unlink := context.AfterFunc(ctx, bcancel)
@@ -1326,7 +1348,7 @@ func (s *Service) probe(ctx context.Context, raw string, h http.Header) (probed,
 	}()
 	hh := h.Clone()
 	if !m3u8Path(raw) { // a playlist is asked whole: one source answers a ranged one with an empty 200
-		hh.Set("Range", fmt.Sprintf("bytes=0-%d", probeBytes-1))
+		hh.Set("Range", fmt.Sprintf("bytes=0-%d", fingerprintBytes-1))
 	}
 	resp, err := s.up.get(bctx, raw, hh)
 	if err != nil {
@@ -1371,7 +1393,21 @@ func (s *Service) probe(ctx context.Context, raw string, h http.Header) (probed,
 	case bytes.Contains(head, []byte("<MPD")) || mt == "application/dash+xml":
 		return probed{}, ErrUnsupported
 	case bytes.Contains(head, []byte("ftyp")) || bytes.Contains(head, []byte("moov")) || mt == "video/mp4":
-		return probed{kind: "mp4"}, nil
+		pr := probed{kind: "mp4"}
+		if size := streamSize(resp); size > 0 {
+			read := &printRead{done: make(chan struct{}), keep: unlink}
+			background = true
+			go func() {
+				defer close(read.done)
+				defer bcancel()
+				defer resp.Body.Close()
+				t := time.AfterFunc(printReadTime, bcancel)
+				defer t.Stop()
+				read.v = readPrint(resp.Body, head, size)
+			}()
+			pr.print = read
+		}
+		return pr, nil
 	}
 	return probed{}, fmt.Errorf("%w: not a stream", ErrSourceFailed)
 }
