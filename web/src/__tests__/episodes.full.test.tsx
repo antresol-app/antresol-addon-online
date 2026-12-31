@@ -108,6 +108,32 @@ describe('useOnlineEpisodePlay', () => {
       expect(takeOpened('r1', '')).toMatchObject({ session: 'sid' })
     })
 
+    it('another source of the same voice may take its place', async () => {
+      const base = await signIn(adult)
+      const plays: unknown[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (!String(input).endsWith('/x/play')) return base(input)
+          plays.push(JSON.parse(String(init?.body)))
+          return json({ mode: 'stream', url: '/s', session: 'sid', played: 'g1' })
+        }),
+      )
+      const many = ep(1, {
+        sources: [
+          online('alpha', 'Voice A', { ref: 'r1' }),
+          online('beta', 'Voice A', { ref: 'b1', quality: '720p' }),
+          online('gamma', 'Voice A', { ref: 'g1', quality: '1080p' }),
+          online('delta', 'Voice B', { ref: 'd1', quality: '1080p' }),
+        ],
+      })
+      mount([many])
+      await act(() => (hook!.play as unknown as (...a: unknown[]) => Promise<void>)(many, many.sources[0]!, { byHand: false, caps }))
+      expect(plays).toEqual([expect.objectContaining({ ref: 'r1', auto: true, next: ['g1', 'b1'] })])
+      expect(JSON.parse(where().dataset.state!)).toMatchObject({ ref: 'g1', source: 'gamma', voice: 'Voice A' })
+      expect(takeOpened('g1', '')).toMatchObject({ session: 'sid' })
+    })
+
     it('a tap that does not start leaves the page as it is', async () => {
       await playing(false)
       mount([e])

@@ -20,6 +20,18 @@ const PREFER = ['online'] as const
 /** What a newer app says of a start (core 0.8.117); it takes back whether the source plays. */
 type PlayHow = { byHand: boolean; caps: OnlinePlayRequest['caps'] }
 
+/** «2160p» and «4K» over «1080p» over an unknown quality (mostly Full HD) over «720p», as the guide ranks them. */
+const rank = (q = '') => (/2160|4k|uhd/i.test(q) ? 4 : /1080/.test(q) ? 3 : /720/.test(q) ? 2 : /480/.test(q) ? 1 : 2.5)
+
+/** The other providers' sources of the episode in src's voice and language, the better picture first. */
+function othersOf(ep: TitleEpisode, src: EpisodeSource): EpisodeSource[] {
+  const key = (s: EpisodeSource) => `${s.meta.voice || s.meta.studios?.[0] || s.meta.audio || ''}\n${s.meta.lang ?? ''}`
+  return ep.sources
+    .filter((s) => s.kind === 'online' && s.ref !== src.ref && s.meta.providerId !== src.meta.providerId && key(s) === key(src))
+    .sort((a, b) => rank(b.quality) - rank(a.quality))
+    .slice(0, 8)
+}
+
 export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
   const { kind, tmdbId, title, poster, episodes, choice } = ctx
   const navigate = useNavigate()
@@ -38,8 +50,7 @@ export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
   // the profiles the way is offered to
   if (!user || user.isKid || !online.available) return null
 
-  const playOnline = (ep: TitleEpisode, src: EpisodeSource, how?: PlayHow): void | Promise<void> => {
-    const mine = ++turn.current
+  const stateOf = (ep: TitleEpisode, src: EpisodeSource): OnlinePlayState => {
     const provider = src.meta.providerId ?? ''
     const voice = src.meta.voice ?? ''
     const same = (s: EpisodeSource) => s.kind === 'online' && (s.meta.providerId ?? '') === provider && (s.meta.voice ?? '') === voice
@@ -48,7 +59,7 @@ export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
       return s ? [{ season: e.season, episode: e.number, name: e.name, ref: s.ref }] : []
     })
     const series = kind === 'series'
-    const state: OnlinePlayState = {
+    return {
       ref: src.ref,
       // the choice's quality when this source has it; else the server's default
       quality: choice?.quality && choice.quality === src.quality ? choice.quality : '',
@@ -62,6 +73,11 @@ export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
       voices: [...new Set(ep.sources.filter((s) => s.kind === 'online' && (s.meta.providerId ?? '') === provider).map((s) => s.meta.voice ?? '').filter(Boolean))],
       episodes: list,
     }
+  }
+
+  const playOnline = (ep: TitleEpisode, src: EpisodeSource, how?: PlayHow): void | Promise<void> => {
+    const mine = ++turn.current
+    const state = stateOf(ep, src)
     if (!how) return void navigate(playPath(kind, tmdbId), { state })
     if (how.byHand) {
       // the player opens at once and says a failure itself; whether it plays is known there
@@ -72,13 +88,15 @@ export function useOnlineEpisodePlay(ctx: EpisodeCtx): EpisodePlay | null {
     // a tap: the stream is opened first, so that one which does not start leaves the page as it is
     return (async () => {
       const startSec = await resumePoint(user.id, kind, tmdbId, state.season, state.episode)
-      const answer = await onlinePlay({ ref: state.ref, quality: state.quality, startSec, caps: how.caps })
+      const answer = await onlinePlay({ ref: state.ref, quality: state.quality, startSec, caps: how.caps, auto: true, next: othersOf(ep, src).map((s) => s.ref) })
       if (mine !== turn.current) {
         close(answer)
         throw new Error('left')
       }
-      keepOpened({ ref: state.ref, quality: state.quality, answer })
-      navigate(playPath(kind, tmdbId), { state: { ...state, startSec } })
+      const other = answer.played ? ep.sources.find((s) => s.ref === answer.played) : undefined
+      const plays = other ? stateOf(ep, other) : state
+      keepOpened({ ref: plays.ref, quality: plays.quality, answer })
+      navigate(playPath(kind, tmdbId), { state: { ...plays, startSec } })
     })()
   }
 

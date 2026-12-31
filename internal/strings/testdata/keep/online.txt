@@ -10,3 +10,7 @@ internal/online/sublang.go  # the Russian words of a Lampac subtitle label («Р
 
 # what is looked for in a source's voice-over names, never shown
 internal/online/voice.go # words matched against voice-over names
+internal/online/model.go: правооблад # a word of the source's notice, matched, never shown
+internal/online/model.go: заблок # a word of the source's notice, matched, never shown
+internal/online/model.go: удален # a word of the source's notice, matched, never shown
+internal/online/model.go: удалён # a word of the source's notice, matched, never shown

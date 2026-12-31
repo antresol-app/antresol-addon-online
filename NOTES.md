@@ -1,3 +1,9 @@
+## 0.4.4
+
+- An episode starts sooner when its source does not play. A source that refused the title lately is passed over at once, and the others in the same voice are asked together instead of one after another.
+- A notice that the rights holder closed a title is no longer offered as a voice-over. When a source has nothing else, the picker opens the next one by itself. A source that refused the title lately is not the one it opens first.
+- Names of sources, voices and episodes come without HTML tags.
+
 ## 0.4.3
 
 - Search in the browser lists films and series to watch online under what the library has. While another addon's own search block finds the same titles, only that one is shown. Needs Antresol 0.8.121.

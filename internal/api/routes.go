@@ -19,6 +19,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/antresol-app/antresol-addon-online/internal/corecopy/i18n"
@@ -75,6 +76,7 @@ type API struct {
 	posters  *posters
 	sessions *appSessions
 	heard    heardPlays
+	nextWG   sync.WaitGroup // the sources asked beside a play's own
 }
 
 // Register mounts the routes on mux (the addon's /api/… paths).
@@ -131,6 +133,7 @@ func Register(mux *http.ServeMux, d Deps) *API {
 
 // Wait waits for the poster fetches and the sources' lookups in flight (tests, shutdown).
 func (a *API) Wait() {
+	a.nextWG.Wait()
 	if a.posters != nil {
 		a.posters.wg.Wait()
 	}

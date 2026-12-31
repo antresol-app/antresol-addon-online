@@ -89,10 +89,15 @@ export interface OnlinePlayRequest {
   caps: ClientCaps
   replaceSession?: string
   refresh?: boolean
+  /** The app chose the source: one of `next` (refs of the same film or episode, best first) may play in its place. */
+  auto?: boolean
+  next?: string[]
 }
 
 /** The play answer of POST x/play: the player's, and what a TV needs to take the title over. */
 export interface OnlinePlayResponse extends PlayResponse {
+  /** The ref that plays, when it is another than the one asked for (`next`). */
+  played?: string
   /**
    * The play ref of what plays (file, quality): the offer «Продолжить на TV»
    * carries it, and the TV's profile opens the same stream through it. An

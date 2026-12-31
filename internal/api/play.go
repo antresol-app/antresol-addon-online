@@ -83,6 +83,12 @@ type playRequest struct {
 	// Refresh: the player's re-play after a stale link (410): everything
 	// is resolved fresh, past the caches.
 	Refresh bool `json:"refresh"`
+	// Auto: the app chose the source, not the person: it is not asked when it
+	// refused the title lately, and one of Next, file refs of other sources of
+	// the same film or episode, best first, may play in its place (the
+	// answer's `played`).
+	Auto bool     `json:"auto"`
+	Next []string `json:"next"`
 }
 
 // subTrack is a subtitle track of the play answer, in the shape of the
@@ -120,7 +126,10 @@ func (a *API) play(w http.ResponseWriter, r *http.Request) {
 		onlineErr(w, r, err)
 		return
 	}
-	st.body["sendRef"] = sendRef(in.Ref, in.Quality, st.res.Quality)
+	st.body["sendRef"] = sendRef(st.ref, in.Quality, st.res.Quality)
+	if st.ref != in.Ref {
+		st.body["played"] = st.ref
+	}
 	addonkit.WriteJSON(w, http.StatusOK, st.body)
 }
 
@@ -145,6 +154,7 @@ func sendRef(ref, asked, resolved string) string {
 type started struct {
 	body map[string]any
 	sid  string
+	ref  string // the file ref that plays
 	res  online.Resolved
 }
 
@@ -163,13 +173,11 @@ func (a *API) startPlay(ctx context.Context, u online.User, in playRequest) (sta
 		ctx = online.WithMaxHeight(ctx, h)
 	}
 	began := time.Now()
-	res, err := svc.Resolve(ctx, u, in.Ref, in.Quality, in.Refresh)
+	got, err := a.resolved(ctx, u, in)
 	if err != nil {
 		return started{}, err
 	}
-	if err := svc.CheckMedia(ctx, res); err != nil {
-		return started{}, err
-	}
+	res := got.res
 	res.Took = time.Since(began)
 	var warmSubs func()
 	res.Subtitles, warmSubs = svc.PlaySubtitles(ctx, res)
@@ -187,7 +195,7 @@ func (a *API) startPlay(ctx context.Context, u online.User, in playRequest) (sta
 	if options == nil {
 		options = []string{}
 	}
-	return started{sid: sid, res: res, body: map[string]any{
+	return started{sid: sid, ref: got.ref, res: res, body: map[string]any{
 		"mode": "online", "kind": res.Kind, "url": svc.Proxy.URL(sid, res.URL, ""), "startSec": max(in.StartSec, 0),
 		"durationMs": 0, "audio": []any{}, "audioIndex": -1, "subtitles": subs,
 		"quality": map[string]any{"options": options, "current": res.Quality}, "session": sid,
