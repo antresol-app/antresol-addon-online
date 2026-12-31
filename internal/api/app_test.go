@@ -1431,3 +1431,24 @@ func TestWebSendToRefRunsInApp(t *testing.T) {
 		t.Fatalf("default quality: %+v %v (played in %q)", pr, err, again.Quality.Current)
 	}
 }
+
+// A remembered source that refused is not tried again by itself: the quick run
+// after the one that failed asks to pick.
+func TestApp_Run_QuickAfterARefusal(t *testing.T) {
+	e := newAppEnv(t)
+	src := e.step(t, call("movie", 438631, "", ""))
+	files := e.step(t, call("movie", 438631, src.Rows[0].Ref, ""))
+	quality := e.step(t, call("movie", 438631, files.Rows[0].Ref, ""))
+	first, w := e.run(t, call("movie", 438631, quality.Rows[1].Ref, ""), admin)
+	if w.Code != 200 {
+		t.Fatalf("first play: %d %s", w.Code, w.Body)
+	}
+	e.putApp(t, admin, first.Play.Session, `"positionMs":30000,"durationMs":100000`)
+	e.f.gone.Store(true)
+	if _, w := e.run(t, call("movie", 438631, "", `,"quick":true`), admin); w.Code != 502 {
+		t.Fatalf("refused: %d %s", w.Code, w.Body)
+	}
+	if a, w := e.run(t, call("movie", 438631, "", `,"quick":true`), admin); w.Code != 200 || !a.Pick {
+		t.Fatalf("again: %d %s", w.Code, w.Body)
+	}
+}

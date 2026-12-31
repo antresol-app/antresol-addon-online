@@ -188,6 +188,11 @@ func (a *API) quickRef(ctx context.Context, u online.User, in appCall) (ref onli
 			return ref, true, nil
 		}
 	}
+	// a refused source is not tried by itself again: the person picks (and may
+	// pick it)
+	if svc.Refused(in.Kind, in.TMDBID, last.Source) {
+		return ref, true, nil
+	}
 	src, err := svc.Source(ctx, u, in.Kind, in.TMDBID, last.Source)
 	if err != nil {
 		return ref, softErr(err), nilIf(err, softErr)
