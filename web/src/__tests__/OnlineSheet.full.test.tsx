@@ -394,6 +394,34 @@ describe('OnlineSheet', () => {
     expect(screen.getByRole('button', { name: 'Повторить' })).toBeInTheDocument()
   })
 
+  const film = () => json({ level: 'movie', files: [{ name: 'Фильм', voice: 'Дубляж', qualities: ['720p'], ref: 'fb', subtitles: 0 }] })
+
+  it('a source with nothing of the title gives way to the next, unless it was picked', async () => {
+    stub({
+      '/api/addons/online/x/sources': () => json({ sources: [src('alpha', 'Alpha'), src('beta', 'Beta')] }),
+      'browse:src-alpha': () => json({ error: 'Ничего не найдено' }, 404),
+      'browse:src-beta': film,
+    })
+    await session.login(2)
+    renderSheet('movie')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Смотреть' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('radio', { name: /Alpha/ }))
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+  })
+
+  it('a source that refused the title lately is not the one the sheet opens', async () => {
+    stub({
+      '/api/addons/online/x/sources': () => json({ sources: [{ ...src('alpha', 'Alpha'), refused: true }, src('beta', 'Beta')] }),
+      'browse:src-alpha': () => json({ error: 'Источник не ответил' }, 502),
+      'browse:src-beta': film,
+    })
+    await session.login(2)
+    renderSheet('movie')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Смотреть' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('a source that did not answer offers the others', async () => {
     stub({
       '/api/addons/online/x/sources': () => json({ sources: [src('alpha', 'Alpha'), src('beta', 'Beta')] }),

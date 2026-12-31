@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -359,7 +360,13 @@ func parseLevel(b []byte, c RefContext) (Level, error) {
 	var lv Level
 	activeVoice := c.Voice
 	for _, v := range r.Voice {
-		if n := strings.TrimSpace(v.Name); n != "" && v.URL != "" {
+		if n := plainText(v.Name); n != "" && v.URL != "" {
+			if blockedVoice(n) {
+				if v.Active && c.Voice == "" {
+					activeVoice = n
+				}
+				continue
+			}
 			lv.Voices = append(lv.Voices, Choice{Name: n, Active: v.Active, path: v.URL})
 			if v.Active && c.Voice == "" {
 				activeVoice = n
@@ -384,7 +391,11 @@ func parseLevel(b []byte, c RefContext) (Level, error) {
 				translate = ""
 			}
 			name, hint := cutQuality(first(translate, it.Name, it.Title))
-			voice, _ := cutQuality(first(translate, c.Voice))
+			voice, _ := cutQuality(first(translate, activeVoice))
+			if blockedVoice(name) || blockedVoice(voice) {
+				continue
+			}
+			voice, _ = cutQuality(first(translate, c.Voice))
 			f := File{Name: name, Voice: voice, Qualities: names(p.Qualities),
 				MaxQuality: first(hint, maxQuality(it)), Subtitles: len(p.Subtitles), SubtitleTracks: subInfos(p.Subtitles), Unsupported: unsupported(p)}
 			lv.Files = append(lv.Files, f)
@@ -406,7 +417,7 @@ func parseLevel(b []byte, c RefContext) (Level, error) {
 			if n <= 0 || it.URL == "" { // specials (season 0) are not offered
 				continue
 			}
-			lv.Seasons = append(lv.Seasons, Season{Number: n, Name: strings.TrimSpace(it.Name), path: it.URL})
+			lv.Seasons = append(lv.Seasons, Season{Number: n, Name: plainText(it.Name), path: it.URL})
 		}
 		if len(lv.Seasons) == 0 {
 			return Level{}, ErrNothing
@@ -417,6 +428,10 @@ func parseLevel(b []byte, c RefContext) (Level, error) {
 			return Level{}, fmt.Errorf("%w: episode", ErrSourceFailed)
 		}
 		lv.Level = "episodes"
+		blocked := blockedVoice(activeVoice)
+		if blocked && len(lv.Voices) == 0 {
+			return Level{}, ErrNothing
+		}
 		for _, it := range m.Data {
 			p, ok := playItem(it)
 			if !ok {
@@ -428,7 +443,7 @@ func parseLevel(b []byte, c RefContext) (Level, error) {
 			}
 			name, hint := cutQuality(first(it.Name, it.Title, fmt.Sprintf(episodeName, int(it.E))))
 			e := Episode{Season: s, Episode: int(it.E), Name: name, Qualities: names(p.Qualities),
-				MaxQuality: first(hint, maxQuality(it)), Subtitles: len(p.Subtitles), SubtitleTracks: subInfos(p.Subtitles), Unsupported: unsupported(p)}
+				MaxQuality: first(hint, maxQuality(it)), Subtitles: len(p.Subtitles), SubtitleTracks: subInfos(p.Subtitles), Unsupported: blocked || unsupported(p)}
 			lv.Episodes = append(lv.Episodes, e)
 			lv.play = append(lv.play, p)
 			lv.ids = append(lv.ids, itemID(activeVoice, e.Season, e.Episode, e.Name, it.Title, e.Qualities))
@@ -451,8 +466,8 @@ func parseLevel(b []byte, c RefContext) (Level, error) {
 			if it.URL == "" {
 				continue
 			}
-			lv.Candidates = append(lv.Candidates, Candidate{Title: strings.TrimSpace(it.Title), Year: int(it.Year),
-				Details: strings.TrimSpace(string(it.Details)), path: it.URL})
+			lv.Candidates = append(lv.Candidates, Candidate{Title: plainText(it.Title), Year: int(it.Year),
+				Details: plainText(string(it.Details)), path: it.URL})
 		}
 		if len(lv.Candidates) == 0 {
 			return Level{}, ErrNothing
@@ -709,11 +724,31 @@ func seasonNumber(it seasonDTO) int {
 	return 0
 }
 
+// first is the first of s that says something, as plain text.
 func first(s ...string) string {
 	for _, x := range s {
-		if x = strings.TrimSpace(x); x != "" {
+		if x = plainText(x); x != "" {
 			return x
 		}
 	}
 	return ""
+}
+
+// tagRe is an HTML tag: some sources style their names («Pid<s>T</s>or»).
+var tagRe = regexp.MustCompile(`</?[A-Za-z][^<>]*>`)
+
+// plainText is a source's name without its HTML.
+func plainText(s string) string {
+	if strings.ContainsAny(s, "<&") {
+		s = html.UnescapeString(tagRe.ReplaceAllString(s, ""))
+	}
+	return strings.TrimSpace(s)
+}
+
+// blockedVoice: the «voice-over» is a notice that the rights holder closed the
+// title («Заблокировано правообладателем!»): what plays under it is a
+// substitute.
+func blockedVoice(name string) bool {
+	n := strings.ToLower(name)
+	return strings.Contains(n, "правооблад") && (strings.Contains(n, "заблок") || strings.Contains(n, "удален") || strings.Contains(n, "удалён"))
 }

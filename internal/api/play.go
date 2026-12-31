@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,10 @@ func (a *API) sources(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		onlineErr(w, r, err)
 		return
+	}
+	src = slices.Clone(src) // the kept list is every caller's
+	for i := range src {
+		src[i].Refused = a.d.Online.Refused(kind, id, src[i].ID)
 	}
 	addonkit.WriteJSON(w, http.StatusOK, map[string]any{"sources": src})
 }

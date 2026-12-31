@@ -64,6 +64,9 @@ type Source struct {
 	Name    string `json:"name"`
 	Quality string `json:"quality"`
 	Ref     string `json:"ref"`
+	// Refused: not to be taken by itself now (Service.Refused); the person may
+	// pick it. Only the web's list says it.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // StatusDTO is the admin status of the sidecar.
@@ -535,7 +538,7 @@ func (s *Service) sourcesOf(evs []Event, kind string, tmdbID int, card string) [
 		if err != nil {
 			continue
 		}
-		name, quality := cutQuality(e.Name)
+		name, quality := cutQuality(plainText(e.Name))
 		if name == "" {
 			name = e.Balanser
 		}

@@ -284,6 +284,9 @@ export function subtitleNames(item: Playable | undefined): string {
  */
 const OFFER_PARALLEL = 1
 
+/** How many sources in a row the sheet opens by itself when they have nothing of the title. */
+const MAX_EMPTY = 4
+
 /** An offer that already says whether there are subtitles (a better one need not replace it). */
 const knowsSubs = (o: SourceOffer | null | undefined) => Boolean(o && o.subs !== null)
 
@@ -335,6 +338,8 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
   const browseAc = useRef<AbortController | null>(null)
   const byHand = useRef(false)
   const seasonsRef = useRef<OnlineLevel | undefined>(undefined)
+  // the sources the sheet opened by itself (null: one opened, or the person picked)
+  const tried = useRef<string[] | null>([])
   const last = progress?.last ?? null
   const entries = useMemo(() => progress?.entries ?? [], [progress])
 
@@ -351,7 +356,9 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
         setLoad({ status: 'ready', sources })
         const id = playing?.source || p?.last?.source
         const remembered = id ? sources.find((s) => s.id === id) : undefined
-        setSource((remembered ?? sources[0]!).id)
+        const first = (playing && remembered) || [remembered, ...sources].find((s) => s && !s.refused) || remembered || sources[0]!
+        tried.current = playing ? null : [first.id]
+        setSource(first.id)
       },
       (e: unknown) => {
         if (ac.signal.aborted) return
@@ -416,6 +423,7 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
       ;(want.habit ? descendToHabit(tmdbId, ref, want, ac.signal) : descend(ref, want, ac.signal)).then(
         (got) => {
           if (ac.signal.aborted) return
+          tried.current = null
           // a season or voice of an episodes level answers with episodes only: the seasons stay
           const d = !got.seasons && got.level.level === 'episodes' && above ? { ...got, seasons: above } : got
           seasonsRef.current = d.seasons
@@ -438,10 +446,18 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
             setFileRef(f?.ref ?? '')
           }
         },
-        (e: unknown) => !ac.signal.aborted && setBrowse({ status: 'error', message: browseError(e) }),
+        (e: unknown) => {
+          if (ac.signal.aborted) return
+          // a source with nothing of the title gives way to the next, unless the person picked it
+          const seen = tried.current
+          const next = seen && seen.length < MAX_EMPTY && e instanceof ApiError && e.status === 404 ? loaded?.find((s) => !s.refused && !seen.includes(s.id)) : undefined
+          if (!next) return setBrowse({ status: 'error', message: browseError(e) })
+          seen!.push(next.id)
+          setSource(next.id)
+        },
       )
     },
-    [entries, tmdbId],
+    [entries, tmdbId, loaded],
   )
 
   // A source chosen (or preselected): browse it with the remembered choices.
@@ -593,7 +609,11 @@ export function OnlineSheet({ kind, tmdbId, title, poster, onClose, replace, pla
       label={label}
       options={sources.map((s) => ({ key: s.id, label: s.name, badges: [s.quality, ...offerBadges(offers[s.id])].filter(Boolean) }))}
       value={source}
-      onChange={(id) => (id === source && src ? open(src.ref, { voice: activeVoice || undefined, season }) : setSource(id))}
+      onChange={(id) => {
+        tried.current = null
+        if (id === source && src) open(src.ref, { voice: activeVoice || undefined, season })
+        else setSource(id)
+      }}
       expand={expand}
     />
   )

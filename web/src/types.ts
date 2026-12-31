@@ -13,6 +13,8 @@ export interface OnlineSource {
   /** The quality hint of the source («1080p»), '' when unknown. */
   quality: string
   ref: string
+  /** It refused this title lately: not opened by itself, but may be picked. */
+  refused?: boolean
 }
 
 /** A voice-over: the same level in that voice. */
