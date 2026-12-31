@@ -58,6 +58,8 @@ export interface OnlinePlayState {
   auto?: boolean
   /** The same film or episode in other sources, best first (the remembered one could not be browsed). */
   others?: OnlineSourcePlay[]
+  /** The sources (ids) already asked while looking for `others`. */
+  asked?: string[]
 }
 
 /** The part of OnlinePlayState that is one source's own. */

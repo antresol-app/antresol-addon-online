@@ -1,3 +1,7 @@
+## 0.4.6
+
+- A «Continue» card in the browser goes on through the sources with the same voice until one plays. Before, it gave up after the first ones it found.
+
 ## 0.4.5
 
 - A «Continue» card in the browser starts another source in the same voice when the remembered one does not play, from the same place, as a tap on an episode does. A source just picked by hand is still played alone.

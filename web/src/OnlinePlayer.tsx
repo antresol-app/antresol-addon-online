@@ -104,16 +104,21 @@ const sourceFailed = (e: unknown) => e instanceof ApiError && [404, 415, 502].in
 const OTHERS_PARALLEL = 2
 const OTHERS_MAX = 8
 
+/** A search for other sources: the list, asked for once, and the ids already asked (the remembered one too). */
+interface Seek {
+  asked: Set<string>
+  list?: OnlineSource[]
+}
+
 /**
  * The same film or episode in `voice` from other sources than `skip` and the
  * refused ones, the better picture first: those of the first sources asked
- * that have it.
+ * that have it. `seek` remembers them, so that the next call goes on with the
+ * rest; none left: [].
  */
-async function otherSources(kind: Kind, tmdbId: number, skip: string, down: Down, want: Want, signal?: AbortSignal): Promise<OnlineSourcePlay[]> {
-  const list = (await onlineSources(kind, tmdbId, signal))
-    .filter((s) => s.id !== skip && !s.refused)
-    .sort((a, b) => rank(b.quality) - rank(a.quality))
-    .slice(0, OTHERS_MAX)
+async function otherSources(kind: Kind, tmdbId: number, seek: Seek, down: Down, want: Want, signal?: AbortSignal): Promise<OnlineSourcePlay[]> {
+  seek.list ??= (await onlineSources(kind, tmdbId, signal)).filter((s) => !s.refused).sort((a, b) => rank(b.quality) - rank(a.quality))
+  const list = seek.list.filter((s) => !seek.asked.has(s.id)).slice(0, Math.max(0, OTHERS_MAX + 1 - seek.asked.size))
   const one = async (src: OnlineSource) => {
     const d = await down(src.ref)
     const it = choose(kind, src.id, d, want)
@@ -121,7 +126,9 @@ async function otherSources(kind: Kind, tmdbId: number, skip: string, down: Down
     return (kind === 'series' ? voicesActive(d) : it.voice) === (d.habit || want.voice) ? [it] : []
   }
   for (let i = 0; i < list.length; i += OTHERS_PARALLEL) {
-    const found = (await Promise.all(list.slice(i, i + OTHERS_PARALLEL).map((s) => one(s).catch(() => [])))).flat()
+    const asked = list.slice(i, i + OTHERS_PARALLEL)
+    asked.forEach((s) => seek.asked.add(s.id))
+    const found = (await Promise.all(asked.map((s) => one(s).catch(() => [])))).flat()
     if (found.length > 0 || signal?.aborted) return found
   }
   return []
@@ -162,9 +169,10 @@ export async function resumeChoice(kind: Kind, tmdbId: number, season: number, e
       d = await goDown(src.ref)
     } catch (failure) {
       if (signal?.aborted || !sourceFailed(failure)) throw failure
-      const [first, ...others] = await otherSources(kind, tmdbId, last.source, goDown, want, signal).catch(() => [])
+      const seek: Seek = { asked: new Set([last.source]) }
+      const [first, ...others] = await otherSources(kind, tmdbId, seek, goDown, want, signal).catch(() => [])
       if (!first) throw failure
-      return { ...first, title: '', others }
+      return { ...first, title: '', others, asked: [...seek.asked] }
     }
   }
   return { ...choose(kind, src.id, d, want), title: '' }
@@ -173,7 +181,8 @@ export async function resumeChoice(kind: Kind, tmdbId: number, season: number, e
 /**
  * The first play of an `auto` state: the server may answer with another of the
  * refs named (`played`). The remembered source is asked alone; only when it
- * fails are the others looked for, and they are asked the same way.
+ * fails are the others looked for, and they are asked the same way, a few at
+ * a time until one plays.
  */
 async function playAuto(kind: Kind, tmdbId: number, state: OnlinePlayState, req: OnlinePlayRequest): Promise<{ answer: OnlinePlayResponse; plays: OnlineSourcePlay }> {
   const ask = async (first: OnlineSourcePlay, rest: OnlineSourcePlay[]) => {
@@ -184,16 +193,20 @@ async function playAuto(kind: Kind, tmdbId: number, state: OnlinePlayState, req:
   try {
     return await ask(state, state.others ?? [])
   } catch (e) {
-    // `others`: the remembered source is out already, these were looked for
-    if (state.others || !sourceFailed(e)) throw e
+    if (!sourceFailed(e)) throw e
     const want = { voice: state.voice, quality: req.quality ?? '', season: state.season, episode: state.episode }
     const down: Down = (ref) => descend(ref, { voice: state.voice || undefined, season: state.season })
-    const [first, ...rest] = await otherSources(kind, tmdbId, state.source, down, want).catch(() => [])
-    if (!first) throw e
-    // none of them either: the remembered source's failure is the one to tell
-    return ask(first, rest).catch(() => {
-      throw e
-    })
+    const seek: Seek = { asked: new Set([state.source, ...(state.asked ?? [])]) }
+    for (;;) {
+      const [first, ...rest] = await otherSources(kind, tmdbId, seek, down, want).catch(() => [])
+      // none plays: the first source's failure is the one to tell
+      if (!first) throw e
+      try {
+        return await ask(first, rest)
+      } catch (failure) {
+        if (!sourceFailed(failure)) throw e
+      }
+    }
   }
 }
 
@@ -373,7 +386,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
       return play.then(
         ({ answer, plays }) => {
           if (plays !== s) {
-            liveRef.current = { ...s, ...plays, others: undefined }
+            liveRef.current = { ...s, ...plays, others: undefined, asked: undefined }
             quality.current = plays.quality
             setLive(liveRef.current)
           }
@@ -428,6 +441,7 @@ function OnlineSession({ kind, tmdbId, state }: { kind: Kind; tmdbId: number; st
               byHand: false,
               picked: false,
               others: undefined,
+              asked: undefined,
               ref: nextEp.ref,
               quality: quality.current,
               title,

@@ -215,6 +215,27 @@ describe('OnlinePlayer from a «Продолжить» card', () => {
     expect(onlineBrowse).not.toHaveBeenCalledWith('beta:src', undefined)
   })
 
+  it('goes on until one plays, and asks for the list once', async () => {
+    for (const id of ['delta', 'epsilon', 'zeta', 'eta']) levels[`${id}:src`] = season(id, DUB)
+    vi.mocked(onlineSources).mockResolvedValue(['alpha', 'beta', 'delta', 'epsilon', 'zeta', 'eta'].map((id) => source(id, '1080p')))
+    server(['alpha-2', 'beta-2', 'delta-2', 'epsilon-2', 'zeta-2'])
+    renderAt(CARD)
+    await playing('eta-2')
+    expect(asked().map((a) => [a.ref, a.next])).toEqual([['alpha-2', undefined], ['beta-2', ['delta-2']], ['epsilon-2', ['zeta-2']], ['eta-2', undefined]])
+    expect(onlineSources).toHaveBeenCalledTimes(1)
+    expect((await saved()).every((s) => s.source === 'eta' && s.positionMs === 90_000)).toBe(true)
+  })
+
+  it('goes on too when the remembered source could not be browsed', async () => {
+    levels['alpha:src'] = 502
+    for (const id of ['delta', 'epsilon']) levels[`${id}:src`] = season(id, DUB)
+    vi.mocked(onlineSources).mockResolvedValue(['alpha', 'beta', 'delta', 'epsilon'].map((id) => source(id, '1080p')))
+    server(['beta-2', 'delta-2'])
+    renderAt(CARD)
+    await playing('epsilon-2')
+    expect(asked().map((a) => [a.ref, a.next])).toEqual([['beta-2', ['delta-2']], ['epsilon-2', undefined]])
+  })
+
   it('a failure that is not the source’s asks no other one', async () => {
     vi.mocked(onlinePlay).mockRejectedValue(new ApiError(429, 'Занято'))
     renderAt(CARD)
