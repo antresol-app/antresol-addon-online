@@ -1,3 +1,9 @@
+## 0.4.2
+
+- A source that gives another video in place of the one asked for, the same file for every episode, is passed over and left alone for half an hour, two hours at most. It is told by the file itself: the first film with such a file may still play until the file is known.
+- A source that refused its video a moment ago is not started again by itself from the app's quick button: the list of sources opens instead.
+- The ready block for compose.yml names Lampac 1.94.0, checked on a clean machine. A Lampac that already runs is not touched.
+
 ## 0.4.1
 
 - An account or a proxy changed on the settings page is in force for titles you have already opened within a few seconds, not hours later, and sources refused before the change are tried again.

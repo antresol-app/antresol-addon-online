@@ -32,7 +32,7 @@ services:
     # ... как было
 
   lampac:
-    image: ghcr.io/lampac-nextgen/lampac:1.93.2
+    image: ghcr.io/lampac-nextgen/lampac:1.94.0
     restart: unless-stopped
     mem_limit: 1536m
     pids_limit: 4096
