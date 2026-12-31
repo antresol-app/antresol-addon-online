@@ -261,7 +261,7 @@ func TestSubstitute_DoubleEpisodeAndOtherVoicesAreNot(t *testing.T) {
 }
 
 // Another season is another video, with nothing but what was remembered.
-func TestSubstitute_RememberedAcrossSeasonsAndTitles(t *testing.T) {
+func TestSubstitute_RememberedAcrossSeasons(t *testing.T) {
 	f := newSubFake(t)
 	f.episodes = 2
 	f.name = func(string) string { return "one for all" }
@@ -276,6 +276,70 @@ func TestSubstitute_RememberedAcrossSeasonsAndTitles(t *testing.T) {
 	there := film(9)
 	there.source = "two"
 	f.plays(there)
+}
+
+// Two titles may share a file honestly; the third tells a substitute.
+func TestSubstitute_SharedByTitles(t *testing.T) {
+	f := newSubFake(t)
+	f.name = func(string) string { return "shared" }
+	f.plays(film(1))
+	f.plays(film(2))
+	f.plays(film(1))
+	f.plays(film(2))
+	if f.refused(film(1)) || f.refused(film(2)) {
+		t.Fatal("two titles: marked")
+	}
+	f.fails(film(3))
+	f.fails(film(1)) // the file is known now
+}
+
+// A film and an episode of one TMDB id are two titles; an episode proven good
+// does not vouch for another title that shares its file.
+func TestSubstitute_SharedByEpisodesOfTwoTitles(t *testing.T) {
+	f := newSubFake(t)
+	now := f.clock()
+	// episode 1 of both series and film 1 are one file; the other episodes
+	// are their own
+	f.name = func(p string) string {
+		if strings.HasSuffix(p, "/s1e1.mp4") || strings.HasSuffix(p, "/film1.mp4") {
+			return "shared"
+		}
+		return p
+	}
+	second := ep(1)
+	second.id = 2
+	f.plays(ep(1))
+	*now = now.Add(time.Hour)
+	before := f.asked("/s1e3.mp4")
+	f.plays(second)
+	if f.asked("/s1e3.mp4") != before+1 {
+		t.Fatal("taken for good on the other title's proof")
+	}
+	*now = now.Add(time.Hour)
+	f.plays(ep(1))
+	f.fails(film(1)) // the third title
+}
+
+// The two titles of a file are there after a restart.
+func TestSubstitute_SharedTitlesKeptAcrossRestarts(t *testing.T) {
+	var load []PrintMark
+	saved := make(chan []PrintMark, 100)
+	f := newSubFake(t)
+	f.s.SavePrints = func(_ context.Context, m []PrintMark) error { saved <- m; return nil }
+	f.name = func(string) string { return "shared" }
+	f.plays(film(1))
+	f.plays(film(2))
+	for deadline := time.After(5 * time.Second); len(load) != 1 || len(load[0].Videos) != 2; {
+		select {
+		case load = <-saved:
+		case <-deadline:
+			t.Fatalf("saved %+v", load)
+		}
+	}
+	g := newSubFake(t)
+	g.s.LoadPrints = func(context.Context) ([]PrintMark, error) { return load, nil }
+	g.name = f.name
+	g.fails(film(3))
 }
 
 func TestSubstitute_FilmCaughtByRememberedOne(t *testing.T) {

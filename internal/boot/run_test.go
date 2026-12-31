@@ -323,6 +323,38 @@ func TestBoot_KnownSourcesSurviveRestart(t *testing.T) {
 	}
 }
 
+// The refused sources and the files told for substitutes survive a restart
+// too.
+func TestBoot_SourceMarksSurviveRestart(t *testing.T) {
+	data := t.TempDir()
+	ctx := context.Background()
+	cfg := Config{DataDir: data, LampacURL: "http://127.0.0.1:9118"}
+	b, err := run(t, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	if err := b.Online.SaveRefused(ctx, []online.RefusedMark{{Source: "alpha", Until: until, Times: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Online.SavePrints(ctx, []online.PrintMark{{Source: "beta", Print: "1-x", Substitute: true, At: until}}); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	b2, err := run(t, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, err := b2.Online.LoadRefused(ctx)
+	if err != nil || len(refused) != 1 || refused[0].Source != "alpha" || !refused[0].Until.Equal(until) {
+		t.Fatalf("refused after a restart: %v %v", refused, err)
+	}
+	prints, err := b2.Online.LoadPrints(ctx)
+	if err != nil || len(prints) != 1 || prints[0].Source != "beta" || !prints[0].Substitute {
+		t.Fatalf("files after a restart: %v %v", prints, err)
+	}
+}
+
 // TestBoot_RemovesImportLeftoverWithoutSource: a start with no import
 // source set (any more) still deletes an earlier run's snapshot.
 func TestBoot_RemovesImportLeftoverWithoutSource(t *testing.T) {

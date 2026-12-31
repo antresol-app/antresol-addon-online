@@ -16,7 +16,9 @@ import (
 // A source may answer for a video with a substitute: one and the same MP4 for
 // every episode, and for the films it may not show. Nothing fails, so it is
 // told by the file itself: its size and the hash of its first bytes (the
-// fingerprint). A file the source gave for another video too is a substitute.
+// fingerprint). A file the source gave for two episodes of a title far apart,
+// or for three titles, is a substitute. Two titles may share one honestly (a
+// search that matched the wrong film, an entry listed twice).
 // A play of an episode is compared with another one of its season, unless the
 // source proved good lately; the substitutes found are remembered, so that a
 // film, which has nothing to be compared with, is caught as well. The play
@@ -37,6 +39,11 @@ const (
 	printMemory = 30 * 24 * time.Hour
 	// maxPrints bounds the files remembered.
 	maxPrints = 1000
+	// sharedTitles is how many titles make a file a substitute, and
+	// maxVideos how many videos of one that is not are kept: those of the
+	// titles short of it, two neighbouring episodes each.
+	sharedTitles = 3
+	maxVideos    = 2 * (sharedTitles - 1)
 )
 
 // Video is what a file was given for: a film (no season and episode) or an
@@ -48,20 +55,34 @@ type Video struct {
 	Episode int    `json:"episode,omitempty"`
 }
 
-// another: a file given for both v and w is a substitute. Neighbouring
-// episodes may be one file (a double episode).
-func (v Video) another(w Video) bool {
-	return v.Kind != w.Kind || v.TMDBID != w.TMDBID || v.Season != w.Season || v.Episode-w.Episode >= 2 || w.Episode-v.Episode >= 2
+// sameTitle: v and w are videos of one title.
+func (v Video) sameTitle(w Video) bool { return v.Kind == w.Kind && v.TMDBID == w.TMDBID }
+
+// substituteFor: a file given for the videos in was and now for v is a
+// substitute: two episodes of one title in different seasons, or two or more
+// apart (neighbours may be one double episode), or sharedTitles titles.
+func substituteFor(was []Video, v Video) bool {
+	titles := []Video{v}
+	for _, w := range was {
+		if w.sameTitle(v) && (w.Season != v.Season || max(w.Episode-v.Episode, v.Episode-w.Episode) >= 2) {
+			return true
+		}
+		if !slices.ContainsFunc(titles, w.sameTitle) {
+			titles = append(titles, w)
+		}
+	}
+	return len(titles) >= sharedTitles
 }
 
 // PrintMark is what is remembered of a file a source gave.
 type PrintMark struct {
 	Source string `json:"source"`
 	Print  string `json:"print"`
-	// Videos it was given for: one, or two neighbouring episodes (none
-	// once it is a substitute).
+	// Videos it was given for, at most maxVideos (none once it is a
+	// substitute).
 	Videos []Video `json:"videos,omitempty"`
-	// Good: it differed from another episode's file.
+	// Good: it differed from another episode's file (of each title in
+	// Videos: a title new to it clears this).
 	Good       bool      `json:"good,omitempty"`
 	Substitute bool      `json:"substitute,omitempty"`
 	At         time.Time `json:"at"`
@@ -255,9 +276,11 @@ func (s *Service) seePrint(source, p string, v Video) (substitute, good bool) {
 	changed := now.Sub(m.At) >= 24*time.Hour // so that a file still met is not forgotten
 	switch {
 	case m.Substitute:
-	case slices.ContainsFunc(m.Videos, v.another):
+	case substituteFor(m.Videos, v):
 		m.Substitute, m.Good, m.Videos, changed = true, false, nil, true
 	case !slices.Contains(m.Videos, v):
+		// what told it good of one title says nothing of the next
+		m.Good = m.Good && slices.ContainsFunc(m.Videos, v.sameTitle)
 		m.Videos, changed = append(slices.Clip(m.Videos), v), true
 	}
 	substitute, good = m.Substitute, m.Good && slices.Contains(m.Videos, v)
@@ -361,7 +384,7 @@ func (s *Service) loadPrints() {
 		s.prints, s.substituted = map[printKey]PrintMark{}, map[string]time.Time{}
 	}
 	for _, m := range marks {
-		if !balanserRe.MatchString(m.Source) || m.Print == "" || len(m.Print) > 100 || len(m.Videos) > 2 ||
+		if !balanserRe.MatchString(m.Source) || m.Print == "" || len(m.Print) > 100 || len(m.Videos) > maxVideos ||
 			now.Sub(m.At) >= printMemory || len(s.prints) >= maxPrints {
 			continue
 		}
