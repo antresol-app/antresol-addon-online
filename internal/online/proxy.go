@@ -995,7 +995,7 @@ func (p *Proxy) watchFirstByte(w http.ResponseWriter, s *session) http.ResponseW
 		s.startLogged = true
 		firstByte := p.now().Sub(s.created)
 		p.mu.Unlock()
-		p.log().Info("online: play started", "source", s.r.Ctx.Source, "kind", s.r.Kind,
+		p.log().Info("online: play started", "source", s.r.Ctx.Source, "kind", s.r.Kind, "quality", s.r.Quality,
 			"resolve_ms", s.r.Took.Milliseconds(), "first_byte_ms", firstByte.Milliseconds())
 	}}
 }

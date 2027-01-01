@@ -1,3 +1,7 @@
+## 0.4.7
+
+- A source that is slow to answer no longer starts in a lower picture than it has: the best quality is waited for a little longer. And when the player renews a stale link, the quality that was playing is no longer kept as if it had been chosen.
+
 ## 0.4.6
 
 - A «Continue» card in the browser goes on through the sources with the same voice until one plays. Before, it gave up after the first ones it found.

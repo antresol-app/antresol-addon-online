@@ -177,6 +177,17 @@ func TestResolvePicksQualityAndFallback(t *testing.T) {
 	if a, w = e.play(t, admin, playBody(refs[0], `,"replaceSession":"`+a.Session+`"`)); w.Code != 200 || a.Quality.Current != "1080p" {
 		t.Fatalf("remembered: %d %s", w.Code, w.Body)
 	}
+	// a re-play after a stale link names what played: that is no choice
+	{
+		e2 := newEnv(t, newPlayFake(t).svc)
+		r2, _ := fileRefs(t, e2, admin, "438631")
+		if a, w := e2.play(t, admin, playBody(r2[0], `,"quality":"720p","refresh":true`)); w.Code != 200 || a.Quality.Current != "720p" {
+			t.Fatalf("re-play: %d %s", w.Code, w.Body)
+		}
+		if a, w := e2.play(t, admin, playBody(r2[0], "")); w.Code != 200 || a.Quality.Current != "1080p" {
+			t.Fatalf("after a re-play: %d %s", w.Code, w.Body)
+		}
+	}
 	// the user header's remote cap (maxHeight) caps «Авто» too: the lower
 	// of it and the request's caps wins, either way round
 	away := *admin

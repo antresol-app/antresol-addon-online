@@ -1101,7 +1101,7 @@ func (s *Service) Resolve(ctx context.Context, u User, ref, quality string, bypa
 		return Resolved{}, err
 	}
 	if won >= 0 {
-		if asked >= 0 {
+		if asked >= 0 && !bypass { // a re-play names what played, which nobody may have chosen
 			s.remember(qk, quality)
 		}
 		c := cands[won]
@@ -1138,13 +1138,19 @@ type candidate struct {
 // probed beside it (a dead CDN costs this, not probeTimeout).
 var probeStagger = 1500 * time.Millisecond
 
+// qualityGrace is how long a quality that is tried first is waited for once
+// another one plays: the next start keeps what this one began with, so a slow
+// answer must not cost the picture.
+var qualityGrace = 4 * time.Second
+
 // race probes cands in order, staggered: the next one starts when the
 // previous fails, or after probeStagger without an answer. The first that
 // plays wins unless an earlier one is still being probed; then the
-// earlier ones get up to probeStagger more, and the earliest that plays
-// wins. The rest are cancelled. It answers the winner (-1: none) and its
-// kind, whether one was DASH, and how many failed otherwise (an ended
-// budget counts as one); err only for a caller that went away.
+// earlier ones get up to probeStagger more (qualityGrace when one of them is
+// of another quality), and the earliest that plays wins. The rest are
+// cancelled. It answers the winner (-1: none) and its kind, whether one was
+// DASH, and how many failed otherwise (an ended budget counts as one); err
+// only for a caller that went away.
 func (s *Service) race(ctx context.Context, cands []candidate, headers func(candidate) http.Header,
 	logFail func(candidate, error)) (won int, pr probed, dash bool, failed int, err error) {
 	if len(cands) == 0 {
@@ -1200,7 +1206,13 @@ func (s *Service) race(ctx context.Context, cands []candidate, headers func(cand
 			case r.err == nil:
 				ok[r.i] = r.pr
 				if grace == nil {
-					grace = time.After(probeStagger)
+					wait := probeStagger
+					for i := range pending {
+						if i < r.i && cands[i].quality != cands[r.i].quality {
+							wait = max(wait, qualityGrace)
+						}
+					}
+					grace = time.After(wait)
 				}
 			case ctx.Err() != nil:
 				return gone(ctx, dash, failed)

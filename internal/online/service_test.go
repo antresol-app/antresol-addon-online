@@ -742,8 +742,9 @@ func TestSourceGate(t *testing.T) {
 // probeTimeout; an earlier URL that answers in time still wins.
 func TestProbeRace(t *testing.T) {
 	old := probeStagger
-	probeStagger = 200 * time.Millisecond
-	t.Cleanup(func() { probeStagger = old })
+	oldGrace := qualityGrace
+	probeStagger, qualityGrace = 200*time.Millisecond, time.Second
+	t.Cleanup(func() { probeStagger, qualityGrace = old, oldGrace })
 	var mu sync.Mutex
 	asked := map[string]int{}
 	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -775,10 +776,15 @@ func TestProbeRace(t *testing.T) {
 	base := "http://cdn.example:" + portOf(cdn) + "/"
 	s := &Service{Upstream: testNet(t, "lampac.test:9118", []string{"cdn.example"}, cdn.Listener.Addr().String())}
 	s.init()
+	sameQuality := false
 	race := func(names ...string) (int, time.Duration, bool, int, error) {
 		var cs []candidate
 		for i, n := range names {
-			cs = append(cs, candidate{raw: base + n + ".mp4", quality: i})
+			c := candidate{raw: base + n + ".mp4", quality: i}
+			if sameQuality {
+				c.quality = 0
+			}
+			cs = append(cs, c)
 		}
 		start := time.Now()
 		won, _, dash, failed, err := s.race(context.Background(), cs, func(candidate) http.Header { return http.Header{} },
@@ -805,6 +811,19 @@ func TestProbeRace(t *testing.T) {
 	// one that answers just after the stagger still beats a later one
 	if won, _, _, _, _ := race("slow300ms", "ok-c"); won != 0 {
 		t.Fatalf("late first: won %d", won)
+	}
+	// a better quality is waited for longer than another URL of the same one
+	if won, _, _, _, _ := race("slow600ms", "ok-d"); won != 0 {
+		t.Fatalf("slow better quality: won %d", won)
+	}
+	sameQuality = true
+	if won, _, _, _, _ := race("slow3s", "ok-e"); won != 1 {
+		t.Fatalf("slow URL of one quality: won %d", won)
+	}
+	sameQuality = false
+	// but not for ever
+	if won, d, _, _, _ := race("slow5s", "ok-f"); won != 1 || d > 3*time.Second {
+		t.Fatalf("too slow better quality: won %d in %v", won, d)
 	}
 	// nothing plays: DASH and failures are told apart
 	if won, _, dash, failed, err := race("dash", "gone"); won != -1 || !dash || failed != 1 || err != nil {
